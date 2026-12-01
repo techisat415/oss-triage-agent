@@ -1,0 +1,35 @@
+from __future__ import annotations
+from google import genai
+from google.genai import types, errors
+from src.config import settings
+
+CANDIDATE_MODELS = [
+    settings.llm_model,
+    "gemini-3.8-flash-lite",
+    "gemini-2.5-flash-lite",
+]
+
+def get_gemini_client() -> genai.Client:
+    return genai.Client(
+        api_key=settings.gemini_api_key,
+        http_options=types.HttpOptions(timeout=25_000),  # 25s max per API call
+    )
+
+def generate_with_fallback(
+    client: genai.Client,
+    contents,
+    config: types.GenerateContentConfig,
+):
+    last_err = None
+    for model_name in CANDIDATE_MODELS:
+        try:
+            print(f"[LLM] Calling {model_name}...", flush=True)
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+        except (errors.ServerError, errors.ClientError) as e:
+            print(f"[LLM] {model_name} failed ({e.code}), falling back...", flush=True)
+            last_err = e
+    raise last_err
