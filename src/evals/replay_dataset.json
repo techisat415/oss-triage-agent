@@ -1,0 +1,882 @@
+[
+  {
+    "repo_full_name": "prometheus/prometheus",
+    "base_commit_oid": "cb4e01dd1cb1673d4bcde6f3a16fb767b7f8eb88",
+    "pr_number": 20503,
+    "pr_created_at": "2026-11-19T06:24:02Z",
+    "contributor_login": "davidquan1",
+    "contributor_languages": [
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "prometheus/prometheus: storage/remote: handle empty chunked read responses",
+      "perses/community-mixins: fix(dashboards): support \"All\" option for instance variable in node-exporter",
+      "prometheus-operator/prometheus-operator: fix: #8421 Operator hardcode the Prometheus probe type to HTTPS when https and web.config enabled"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAGhaic8AAAABgnUiCg",
+      "number": 20502,
+      "title": "ci: pin prombench container image to an immutable digest",
+      "body": "The Prombench workflow uses `docker://prominfra/prombench:master` in its start, restart, and stop jobs:\n\n- `.github/workflows/prombench.yml` \u2014 start job\n- `.github/workflows/prombench.yml` \u2014 restart job\n- `.github/workflows/prombench.yml` \u2014 stop job\n\nBecause `master` is a mutable tag, different workflow runs may use different image contents without a corresponding change to the workflow.\n\nCould these references use an immutable image digest instead? It would also be useful to establish how the digest should be updated over time.",
+      "labels": [],
+      "created_at": "2026-11-19T06:16:50Z"
+    }
+  },
+  {
+    "repo_full_name": "prometheus/prometheus",
+    "base_commit_oid": "3861d587c7070dff79ae7862d4735e35cfc82f6e",
+    "pr_number": 17851,
+    "pr_created_at": "2026-01-13T17:45:49Z",
+    "contributor_login": "subhammahanty235",
+    "contributor_languages": [
+      "JavaScript",
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "bizzmq/bizzmq-node: implemented priority queue",
+      "bizzmq/bizzmq-go: version code updated and doc link updated",
+      "bizzmq/bizzmq-go: LifeCycle Updated and DLQ fixed",
+      "bizzmq/bizzmq-node: Message lifecycle implementation"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAGhaic7gs5OB",
+      "number": 17750,
+      "title": "Add `__meta_azure_machine_state` to `azure_sd_config`",
+      "body": "### Proposal\n\nCurrently there is no option to filter out stopped machines on Azure, Prometheus scrapes all machines. It would be nice to have something like `__meta_azure_machine_state`, similar to AWS `__meta_ec2_instance_state` to be able to keep only running machines.\n\nOr I missed something and there is such option or workaround?",
+      "labels": [],
+      "created_at": "2025-12-30T11:18:10Z"
+    }
+  },
+  {
+    "repo_full_name": "prometheus/prometheus",
+    "base_commit_oid": "cb4e01dd1cb1673d4bcde6f3a16fb767b7f8eb88",
+    "pr_number": 20495,
+    "pr_created_at": "2026-11-19T05:48:17Z",
+    "contributor_login": "davidquan1",
+    "contributor_languages": [
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "perses/community-mixins: fix(dashboards): support \"All\" option for instance variable in node-exporter",
+      "prometheus-operator/prometheus-operator: fix: #8421 Operator hardcode the Prometheus probe type to HTTPS when https and web.config enabled"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAGhaic8AAAABgm3kNg",
+      "number": 20494,
+      "title": "storage/remote: handle empty chunked read responses",
+      "body": "### What did you do?\n\nRead a streamed remote-read response containing a `ChunkedReadResponse` with no `chunked_series` entries, and iterate over the resulting `SeriesSet`.\n\n\n### What did you expect to see?\n\nThe client should handle the response without panicking. It should return an error through the `SeriesSet` or otherwise stop iteration cleanly.\n\n\n### What did you see instead? Under which circumstances?\n\n`chunkedSeriesSet.Next()` indexes `res.ChunkedSeries[0]` after decoding a response, without checking whether the slice contains any entries.\n\nWhen a response has an empty `chunked_series` field, iteration panics with an index-out-of-range error instead of returning a regular error.\n\nThe relevant code is in [`storage/remote/codec.go`](https://github.com/prometheus/prometheus/blob/main/storage/remote/codec.go), in `chunkedSeriesSet.Next()`.\n\n### System information\n\nNot applicable.\n\n### Prometheus version\n\n```text\nmain\n```\n\n### Prometheus configuration file\n\n```yaml\nNot applicable.\n```\n\n### Alertmanager version\n\n```text\nNot applicable.\n```\n\n### Alertmanager configuration file\n\n```yaml\nNot applicable.\n```\n\n### Logs\n\n```text\npanic: runtime error: index out of range [0] with length 0\n```",
+      "labels": [],
+      "created_at": "2026-11-19T05:40:15Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "dd2c518ff5e2e37b5a66b6017b82d0bbfe9f304b",
+    "pr_number": 22808,
+    "pr_created_at": "2026-11-12T02:17:44Z",
+    "contributor_login": "xiloss",
+    "contributor_languages": [
+      "Makefile",
+      "Python",
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "etcd-io/etcd: scripts: move verify-go-workspace to scripts/verify/go-workspace.sh",
+      "spurin/cyberweek: fix: Fabrizio Sgura sections in English and Italian",
+      "cncf/people: update Fabrizio Sgura, adding ambassadors category",
+      "cloudstation-dev/stacks: feat: updated README.md",
+      "cloudstation-dev/idpbuilder-workshop: updates to README.md",
+      "cloudstation-dev/idpbuilder-workshop: Updates to readme file",
+      "cloudstation-dev/stacks: Added README.md"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdKPc2w",
+      "number": 22723,
+      "title": "Move `verify-genproto` to `scripts/verify/genproto.sh`",
+      "body": "### What would you like to be added?\n\n\n\nCurrently, the `verify-genproto` Makefile target: \n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/Makefile#L160-L162\n\nIs calling the `genproto_pass` function in `scripts/test.sh`:\n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/scripts/test.sh#L598-L600\n\nIn this case, the `scripts/verify_genproto.sh` file can be moved to `scripts/verify/genproto.sh`.\n\nAs part of #20856, we want to move these functions to individual scripts.\n\n\n### Why is this needed?\n\nTo clean up our Makefile targets and scripts.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "type/cleanup",
+        "contribfest",
+        "No AI"
+      ],
+      "created_at": "2026-11-06T22:35:36Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "d87ef4ced7b6ecc5cf1e647b0a2931bc593b9aaf",
+    "pr_number": 22810,
+    "pr_created_at": "2026-11-12T02:22:25Z",
+    "contributor_login": "xiloss",
+    "contributor_languages": [
+      "Makefile",
+      "Python",
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "etcd-io/etcd: scripts: move verify-markdown-marker to scripts/verify/markdown-marker.sh",
+      "etcd-io/etcd: scripts: move verify_genproto.sh to scripts/verify/genproto.sh",
+      "etcd-io/etcd: scripts: move verify-go-workspace to scripts/verify/go-workspace.sh",
+      "spurin/cyberweek: fix: Fabrizio Sgura sections in English and Italian",
+      "cncf/people: update Fabrizio Sgura, adding ambassadors category",
+      "cloudstation-dev/stacks: feat: updated README.md",
+      "cloudstation-dev/idpbuilder-workshop: updates to README.md",
+      "cloudstation-dev/idpbuilder-workshop: Updates to readme file"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdKBGGg",
+      "number": 22718,
+      "title": "Move `verify-dep` to `scripts/verify/dep.sh`",
+      "body": "### What would you like to be added?\n\nCurrently, the `verify-dep` Makefile target: \n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/Makefile#L120-L122\n\nIs calling the `dep_pass` function in `scripts/test.sh`:\n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/scripts/test.sh#L482-L500\n\nAs part of #20856, we want to move these functions to individual scripts.\n\n\n### Why is this needed?\n\nTo clean up our Makefile targets and scripts.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "type/cleanup",
+        "contribfest",
+        "No AI"
+      ],
+      "created_at": "2026-11-06T22:17:51Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "1e1a71a585bc0c721af2f6fadbf1b63df42508fe",
+    "pr_number": 22794,
+    "pr_created_at": "2026-11-11T19:15:56Z",
+    "contributor_login": "pkill2913",
+    "contributor_languages": [
+      "Shell",
+      "Makefile",
+      "JavaScript"
+    ],
+    "contributor_prior_work": [
+      "cncf/people: Add Oscar Eduardo Castillo to ambassador listing",
+      "CursaCloud/kubeconDemoKyverno: Fase 2",
+      "CursaCloud/kubeconDemoKyverno: Primera fase",
+      "pkill2913/circleCInodeapp: testing protected branches"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdKDYcw",
+      "number": 22719,
+      "title": "Move `verify-shellcheck` to `scripts/verify/shellcheck.sh`",
+      "body": "### What would you like to be added?\n\n\n\nCurrently, the `verify-shellcheck` Makefile target: \n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/Makefile#L136-L138\n\nIs calling the `shellcheck_pass` function in `scripts/test.sh`:\n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/scripts/test.sh#L348-L358\n\nAs part of #20856, we want to move these functions to individual scripts.\n\n\n\n\n\n### Why is this needed?\n\nTo clean up our Makefile targets and scripts.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "type/cleanup",
+        "contribfest",
+        "No AI"
+      ],
+      "created_at": "2026-11-06T22:20:41Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "d87ef4ced7b6ecc5cf1e647b0a2931bc593b9aaf",
+    "pr_number": 22809,
+    "pr_created_at": "2026-11-12T02:19:25Z",
+    "contributor_login": "xiloss",
+    "contributor_languages": [
+      "Makefile",
+      "Python",
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "etcd-io/etcd: scripts: move verify_genproto.sh to scripts/verify/genproto.sh",
+      "etcd-io/etcd: scripts: move verify-go-workspace to scripts/verify/go-workspace.sh",
+      "spurin/cyberweek: fix: Fabrizio Sgura sections in English and Italian",
+      "cncf/people: update Fabrizio Sgura, adding ambassadors category",
+      "cloudstation-dev/stacks: feat: updated README.md",
+      "cloudstation-dev/idpbuilder-workshop: updates to README.md",
+      "cloudstation-dev/idpbuilder-workshop: Updates to readme file",
+      "cloudstation-dev/stacks: Added README.md"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdKYtrw",
+      "number": 22725,
+      "title": "Move `verify-markdown-marker` to `scripts/verify/markdown-marker.sh`",
+      "body": "### What would you like to be added?\n\nCurrently, the `verify-markdown-marker` Makefile target: \n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/Makefile#L178-L180\n\nIs calling the `markdown_marker` function in `scripts/test.sh`:\n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/scripts/test.sh#L372-L391\n\nAs part of #20856, we want to move these functions to individual scripts.\n\n### Why is this needed?\n\nTo clean up our Makefile targets and scripts.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "type/cleanup",
+        "contribfest",
+        "No AI"
+      ],
+      "created_at": "2026-11-06T22:47:54Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "b391e9c0a2f30a51f2a3d2039f0ab32e2f6ff93a",
+    "pr_number": 22803,
+    "pr_created_at": "2026-11-11T19:52:07Z",
+    "contributor_login": "xiloss",
+    "contributor_languages": [
+      "Makefile",
+      "Python"
+    ],
+    "contributor_prior_work": [
+      "spurin/cyberweek: fix: Fabrizio Sgura sections in English and Italian",
+      "cncf/people: update Fabrizio Sgura, adding ambassadors category",
+      "cloudstation-dev/stacks: feat: updated README.md",
+      "cloudstation-dev/idpbuilder-workshop: updates to README.md",
+      "cloudstation-dev/idpbuilder-workshop: Updates to readme file",
+      "cloudstation-dev/stacks: Added README.md"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdKq3fw",
+      "number": 22728,
+      "title": "Move `verify-go-worskapce` to `scripts/verify/go-workspace.sh`",
+      "body": "### What would you like to be added?\n\nCurrently, the `verify-go-worskapce` Makefile target: \n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/Makefile#L231-L233\n\nIs calling the `go_workspace_pass` function in `scripts/test.sh`:\n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/scripts/test.sh#L602-L611\n\nAs part of #20856, we want to move these functions to individual scripts.\n\n### Why is this needed?\n\nTo clean up our Makefile targets and scripts.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "type/cleanup",
+        "contribfest",
+        "No AI"
+      ],
+      "created_at": "2026-11-06T23:12:16Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "647766500ad7ddf9359461c70241e88aa1056bd6",
+    "pr_number": 22800,
+    "pr_created_at": "2026-11-11T19:23:41Z",
+    "contributor_login": "koso2032",
+    "contributor_languages": [
+      "Java"
+    ],
+    "contributor_prior_work": [
+      "samphonic/Moppy2: Fix compatibility with Java 23+ / Java 25"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdJ4a6w",
+      "number": 22716,
+      "title": "Move `verify-bom` to `scripts/verify/bom.sh`",
+      "body": "### What would you like to be added?\n\n### What would you like to be added?\n\nCurrently, the `verify-bom` Makefile target: \n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/Makefile#L112-L114\n\nIs calling the `bom_pass` function in `scripts/test.sh`:\n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/scripts/test.sh#L407-L443\n\nAs part of #20856, we want to move these functions to individual scripts.\n\n### Why is this needed?\n\nTo clean up our Makefile targets and scripts.\n\n### Why is this needed?\n\nTo clean up our Makefile targets and scripts.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "type/cleanup",
+        "contribfest",
+        "No AI"
+      ],
+      "created_at": "2026-11-06T22:06:59Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "08d331281e1e26189c9715cf0bc686cd165b1997",
+    "pr_number": 22788,
+    "pr_created_at": "2026-11-11T19:00:13Z",
+    "contributor_login": "yamlinson",
+    "contributor_languages": [
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "open-telemetry/opentelemetry-collector-contrib: docs(pkg/ottl): fix function readme errors",
+      "yamlinson/t3: 10 write docs",
+      "yamlinson/t3: fix: container issues",
+      "yamlinson/t3: feat: build container",
+      "yamlinson/t3: Add home screen with leaderboard",
+      "yamlinson/t3: feat: write game results to database",
+      "yamlinson/t3: fix: perform cleanup on exit",
+      "yamlinson/t3: feat: init game engine and model"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdegBUw",
+      "number": 22733,
+      "title": "Address cache package unexported-return linter warnings",
+      "body": "### What would you like to be added?\n\nThe `cache` package has an unexported return, which makes the linter fail:\n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/cache/demux.go#L42\n\nIn this case, the `NewDemux` function is only called within the package, so we could unexport it (rename it to `newDemux`).\n\n### Why is this needed?\n\nTo complete the work towards #18370.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "contribfest"
+      ],
+      "created_at": "2026-11-08T16:35:46Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "08d331281e1e26189c9715cf0bc686cd165b1997",
+    "pr_number": 22783,
+    "pr_created_at": "2026-11-11T18:38:51Z",
+    "contributor_login": "NachoxMacho",
+    "contributor_languages": [
+      "Lua",
+      "TypeScript",
+      "Go",
+      "C"
+    ],
+    "contributor_prior_work": [
+      "zk-org/zk: feat: add alias support to lsp link completion",
+      "grafana/alloy: fix(loki.source.kubernetes_events): Check for event.Series.LastObservedTime",
+      "argoproj/notifications-engine: Update log messages for trigger evaluation",
+      "epwalsh/obsidian.nvim: Remove leading | if note_id_func returns '' or nil",
+      "NachoxMacho/obsidian.nvim: feat: handle optional note ids",
+      "NachoxMacho/PSBuild-Extension: Add Task Provider for PSBuild",
+      "hashicorp/vscode-terraform: Resolve issue with tfvars comment toggling",
+      "qmk/qmk_firmware: Add support for Idobao Montex"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdehTdw",
+      "number": 22734,
+      "title": "Address etcdctl package unexported-return linter warnings",
+      "body": "### What would you like to be added?\n\nThe `etcdctl` package has an unexported return, which makes the linter fail:\n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/etcdctl/ctlv3/command/printer.go#L78\n\n`NewPrinter` is only called within the package. Either unexport it (`newPrinter`) or export the interface (`Printer`).\n\n### Why is this needed?\n\nTo complete the work towards #18370.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "contribfest"
+      ],
+      "created_at": "2026-11-08T16:38:03Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "08d331281e1e26189c9715cf0bc686cd165b1997",
+    "pr_number": 22776,
+    "pr_created_at": "2026-11-11T18:15:07Z",
+    "contributor_login": "michaelasp",
+    "contributor_languages": [
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "kubernetes/minikube: kicbase workflow: use REGISTRY_USER and REGISTRY_PASSWORD",
+      "kubernetes/kubernetes: Leader election recovery pause",
+      "kubernetes/kubernetes: Leader election recovery wiring",
+      "kubernetes/kubernetes: client-go/workqueue: add Pausable to pause and resume item retrieval",
+      "kubernetes/kubernetes: client-go/leaderelection: add recovery mode and write gate",
+      "kubernetes/kubernetes: controller-manager: deprecate Config and ConfigOrDie from ControllerClientBuilder",
+      "kubernetes/minikube: Pass the registry to docker login again for kicbase",
+      "kubernetes/minikube: Add PR SHA Checking and Job Visibility in PR for Kicbase"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdKKIFw",
+      "number": 22722,
+      "title": "Move `verify-proto-annotations` to `scripts/verify/proto-annotations.sh`",
+      "body": "### What would you like to be added?\n\n\n\nCurrently, the `verify-proto-annotations` Makefile target: \n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/Makefile#L156-L158\n\nIs calling the `proto_annotations_pass` function in `scripts/test.sh`:\n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/scripts/test.sh#L594-L596\n\nIn this case, we can move `scripts/verify_proto_annotations.sh` to `scripts/verify/proto-annotations.sh`.\n\nAs part of #20856, we want to move these functions to individual scripts.\n\n\n\n\n\n### Why is this needed?\n\nTo clean up our Makefile targets and scripts.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "type/cleanup",
+        "contribfest",
+        "No AI"
+      ],
+      "created_at": "2026-11-06T22:28:50Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "08d331281e1e26189c9715cf0bc686cd165b1997",
+    "pr_number": 22786,
+    "pr_created_at": "2026-11-11T18:54:33Z",
+    "contributor_login": "NachoxMacho",
+    "contributor_languages": [
+      "Lua",
+      "TypeScript",
+      "Go",
+      "C"
+    ],
+    "contributor_prior_work": [
+      "etcd-io/etcd: etcdctl: update newPrinter to be unexported to prevent linter warning",
+      "zk-org/zk: feat: add alias support to lsp link completion",
+      "grafana/alloy: fix(loki.source.kubernetes_events): Check for event.Series.LastObservedTime",
+      "argoproj/notifications-engine: Update log messages for trigger evaluation",
+      "epwalsh/obsidian.nvim: Remove leading | if note_id_func returns '' or nil",
+      "NachoxMacho/obsidian.nvim: feat: handle optional note ids",
+      "NachoxMacho/PSBuild-Extension: Add Task Provider for PSBuild",
+      "hashicorp/vscode-terraform: Resolve issue with tfvars comment toggling"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdKn9hA",
+      "number": 22726,
+      "title": "Move `scripts/verify_go_versions.sh` to `scripts/verify/go-versions.sh`",
+      "body": "### What would you like to be added?\n\nCurrently, the `verify-go-versions` Makefile target: \n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/Makefile#L223-L225\n\nIs calling the `scripts/verify_go_versions.sh` file.\n\nAs part of #20856, we want to move this file to `scripts/verify/go-versions.sh` to keep it consistent with the other scripts.\n\n### Why is this needed?\n\nTo clean up our Makefile targets and scripts.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "type/cleanup",
+        "contribfest",
+        "No AI"
+      ],
+      "created_at": "2026-11-06T23:08:18Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "08d331281e1e26189c9715cf0bc686cd165b1997",
+    "pr_number": 22780,
+    "pr_created_at": "2026-11-11T18:30:33Z",
+    "contributor_login": "kevburnsjr",
+    "contributor_languages": [
+      "Zig",
+      "Go",
+      "HTML"
+    ],
+    "contributor_prior_work": [
+      "wago-org/website: website: fix broken docs link",
+      "pantopic/ext-mdb: fix gocover",
+      "pantopic/turbokube: Ext buffer",
+      "pantopic/ext-buffer: Revert to static buffer",
+      "pantopic/turbokube: Range watch batch",
+      "pantopic/ext-range-watch: Range watch batch",
+      "pantopic/ext-shard-client: Zig",
+      "pantopic/ext-small-cache: Zig"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABdKFzHg",
+      "number": 22720,
+      "title": "Move `verify-mod-tidy` to `scripts/verify/mod-tidy.sh`",
+      "body": "### What would you like to be added?\n\n\n\nCurrently, the `verify-mod-tidy` Makefile target: \n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/Makefile#L140-L142\n\nIs calling the `mod_tidy` function in `scripts/test.sh`:\n\nhttps://github.com/etcd-io/etcd/blob/d622ec57cf46c119f1a550343c34b26327cead0f/scripts/test.sh#L590-L592\n\nAs part of #20856, we want to move these functions to individual scripts.\n\n\n\n\n### Why is this needed?\n\nTo clean up our Makefile targets and scripts.",
+      "labels": [
+        "type/feature",
+        "area/tooling",
+        "type/cleanup",
+        "contribfest",
+        "No AI"
+      ],
+      "created_at": "2026-11-06T22:23:39Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "1573d59416efa220421c451f5266b24a5d8374ef",
+    "pr_number": 22655,
+    "pr_created_at": "2026-10-24T08:59:51Z",
+    "contributor_login": "AliasJeff",
+    "contributor_languages": [
+      "Java",
+      "TypeScript",
+      "C"
+    ],
+    "contributor_prior_work": [
+      "elastic/elasticsearch: Preserve 400 status for malformed _resolve/index request bodies",
+      "redisson/redisson: Fix pubsub semaphore leak when entry is missing",
+      "redis/redis: Add tls-groups to control TLS named groups",
+      "AliasJeff/ACLIx: doc: update README.md",
+      "AliasJeff/ACLIx: feat: worktree & tool output protocol"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABZLEq5Q",
+      "number": 22646,
+      "title": "server/etcdserver: --force-new-cluster permanently bricks a surviving member whose backend consistent index is ahead of its WAL",
+      "body": "### Bug report criteria\n\n- [x] This bug report is not security related, security issues should be disclosed privately via [the report form](https://github.com/etcd-io/etcd/security/advisories/new).\n- [x] This is not a support request or question, support requests or questions should be raised in the etcd [discussion forums](https://github.com/etcd-io/etcd/discussions).\n- [x] You have read the etcd [bug reporting guidelines](https://github.com/etcd-io/etcd/blob/main/Documentation/contributor-guide/reporting_bugs.md).\n- [x] Existing open issues along with etcd [frequently asked questions](https://etcd.io/docs/latest/faq) have been checked and this is not a duplicate.\n\n### What happened?\n\nThe documented single-survivor disaster-recovery command, `etcd --force-new-cluster`, permanently prevents the member it is run on from starting, when that member's backend consistent index is ahead of its WAL \u2014 a state that a normal restart tolerates and replays. The first forced start panics inside raft `loadState` (`state.commit N is out of range`) and the process exits; every subsequent start, with or without the flag, then fails fatally with `wal: slice bounds out of range`, so the member never boots again. The committed data remains intact in `member/snap/db`.\n\n\n### What did you expect to happen?\n\n`--force-new-cluster` should recover the surviving member from the kind of abrupt-crash state it exists to recover from. A \"backend consistent index ahead of WAL\" state that a plain restart already tolerates and replays should remain recoverable through the documented recovery path, not be turned into a permanent, unbootable panic.\n\n\n### How can we reproduce it (as minimally and precisely as possible)?\n\nDrive a follower into \"backend consistent index ahead of WAL\", then run `--force-new-cluster` on its data directory:\n\n1. Start a 3-node cluster.\n2. Stall the victim follower's raft goroutine just before the WAL `Save` (we did this deterministically with the `raftBeforeSave` gofail failpoint at `server/etcdserver/raft.go:255`). `put` several keys and then `delete` one \u2014 the delete forces an immediate bbolt commit, which advances the backend consistent index past the last entry written to the WAL \u2014 and `kill -9` the follower while it is stalled. Preserve its data directory.\n3. Run `etcd --force-new-cluster` on that data directory.\n\nObserved: the data directory had backend consistent index `49` versus WAL commit index `28`. The forced start panicked (`state.commit 51 is out of ra",
+      "labels": [
+        "type/bug"
+      ],
+      "created_at": "2026-10-22T17:29:43Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "6782f5229b8a6dbc5f6d421107fd70d66de98694",
+    "pr_number": 22627,
+    "pr_created_at": "2026-10-19T23:11:09Z",
+    "contributor_login": "tobiabidoye",
+    "contributor_languages": [
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "etcd-io/etcd: CHANGELOG: add otel and x/net dependency bumps for v3.5.35, v3.6.16 a\u2026",
+      "etcd-io/etcd: [release-3.5] Bump golang.org/x/net to v0.61.0",
+      "etcd-io/etcd: [release-3.6] Bump golang.org/x/net to v0.61.0",
+      "etcd-io/etcd: [release-3.7] Bump golang.org/x/net to v0.61.0",
+      "etcd-io/etcd: [release-3.5] Bump otel to v1.45.0 to fix GO-2026-6505",
+      "etcd-io/etcd: [release-3.6] Bump otel to v1.45.0 to fix GO-2026-6505",
+      "etcd-io/etcd: [release-3.7] Bump otel to v1.45.0 to fix GO-2026-6505"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABYBSqoA",
+      "number": 22610,
+      "title": "Flaky tests caused by EPERM (Operation not permitted)",
+      "body": "### Which Github Action / Prow Jobs are flaking?\n\nci-etcd-e2e-arm64\nci-etcd-e2e-amd64\npull-etcd-e2e-amd64\npull-etcd-e2e-arm64\n\n### Which tests are flaking?\n```\n  force_new_cluster_test.go:157: \n      \tError Trace:\t/home/prow/go/src/github.com/etcd-io/etcd/tests/e2e/force_new_cluster_test.go:157\n      \tError:      \tReceived unexpected error:\n      \t            \tfork/exec /home/prow/go/src/github.com/etcd-io/etcd/bin/etcdctl: operation not permitted\n      \tTest:       \tTestForceNewCluster_AddLearner_MemberCount/create_a_snapshot_after_adding_learner\n  --- FAIL: TestForceNewCluster_AddLearner_MemberCount/create_a_snapshot_after_adding_learner (7.59s)\n```\n\nTestForceNewCluster_AddLearner_MemberCount\nTestVerifyHashKVAfterCompact\nTestAuthority\nTestAuthCluster\nTestRuntimeReconfigRollingUpgrade\nTestDowngradeWithNoAuth\nTestForceNewCluster\nTestEtctlutlMigrate\nTestWarningApplyDuration\n\n\n### Github Action / Prow Job link\n\nhttps://prow.k8s.io/view/gs/kubernetes-ci-logs/logs/ci-etcd-e2e-arm64/2109510544401633280\n\n### Reason for failure (if possible)\n\nAll of these tests have the same error\n`fork/exec /home/prow/go/src/github.com/etcd-io/etcd/bin/etcdctl: operation not permitted`\n\nI am fairly certain that the error comes from the `creack/pty` package that is used when calling etcdctl\nhttps://github.com/etcd-io/etcd/blob/0155117751ed44874dc64d688c45eeb26c7d0e07/pkg/expect/expect.go#L80\n\nIt looks like this error has been encountered by others before and their solution was to downgrade `creack/pty` to `v1.1.19`\nhttps://dev.to/a1ex/buildkite-agent-bug-forkexec-operation-not-permitted-2d08\nhttps://github.com/buildkite/agent/pull/2791\n\nI looked through previous CI failures (links below) and I could not find this error appearing before August 18th and coincidentally creack/pty version was also bumped from `v1.1.18 -> v1.1.24` on August 18th.\nhttps://github.com/etcd-io/etcd/pull/22272\n\nA comment in the `creack/pty` repo claims the issue has been fixed in the main branch, but I see that the fix has not been included in a new release yet.\nhttps://github.com/creack/pty/issues/196#issuecomment-5578172067\n\nDowngrading `creack/pty` to `v1.1.18` or `v1.1.19` could potentially be short term fix.\n\n### Anything else we need to know?\n\nEvery prow job I found that seems to have failed because of\n`fork/exec /home/prow/go/src/github.com/etcd-io/etcd/bin/etcdctl: operation not permitted`\n\nThese are roughly in order from latest to earliest date. A lot of these are just the same tests failing for t",
+      "labels": [
+        "area/testing",
+        "type/flake"
+      ],
+      "created_at": "2026-10-18T06:41:02Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "0155117751ed44874dc64d688c45eeb26c7d0e07",
+    "pr_number": 22609,
+    "pr_created_at": "2026-10-17T19:54:03Z",
+    "contributor_login": "shubham3-ucb",
+    "contributor_languages": [
+      "Python",
+      "HTML"
+    ],
+    "contributor_prior_work": [
+      "skydiscover-ai/skydiscover-ai.github.io: blogs: align conference badges level with the tag pill",
+      "skydiscover-ai/skydiscover-ai.github.io: blogs: star on spotlight only + fix badge height",
+      "skydiscover-ai/skydiscover-ai.github.io: blogs: gold spotlight COLM badge + fix badge alignment",
+      "skydiscover-ai/skydiscover-ai.github.io: blogs: paper-preview thumbnails, single Optimize tag, conference badges",
+      "skydiscover-ai/skydiscover: Revert \"Add FreeToken provider for on-device models (#91)\"",
+      "skydiscover-ai/skydiscover: Add FreeToken provider for on-device models",
+      "skydiscover-ai/skydiscover: Add Claude Code as a single-agent baseline",
+      "skydiscover-ai/skydiscover: Fix reward hacking in Prism and EPLB evaluators"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABX9CPkQ",
+      "number": 22608,
+      "title": "mvcc: data race between store.hash and store.Restore",
+      "body": "What happened?\n\nstore.hash reads s.b without holding s.mu (server/storage/mvcc/kvstore.go:160), while store.Restore replaces s.b under\ns.mu.Lock (kvstore.go:299). Restore runs when a member applies a snapshot (EtcdServer.applySnapshot), and hash runs for the\nMaintenance.Hash RPC through HashStorage.Hash, so the two can run at the same time. hash also reads s.currentRev without\nrevMu (kvstore.go:164), the read the TODO in that function refers to; Restore writes it at kvstore.go:305.\n\nRunning Hash concurrently with Restore under the race detector reports:\n\n```\nWARNING: DATA RACE\nWrite at 0x00c0002bb7d8 by goroutine 74:\n  go.etcd.io/etcd/server/v3/storage/mvcc.(*store).Restore()\n      server/storage/mvcc/kvstore.go:299\nPrevious read at 0x00c0002bb7d8 by goroutine 83:\n  go.etcd.io/etcd/server/v3/storage/mvcc.(*store).hash()\n      server/storage/mvcc/kvstore.go:160\n  go.etcd.io/etcd/server/v3/storage/mvcc.(*hashStorage).Hash()\n      server/storage/mvcc/hash.go:136\n```\n\nWhat did you expect to happen?\n\nhash synchronizes with Restore on s.mu, as hashByRev and the txn paths do, and the race detector reports nothing.\n\nHow can we reproduce it?\n\nAdd this test to server/storage/mvcc/kvstore_test.go and run `go test -race -run '^TestHashConcurrentWithRestore$'\n./storage/mvcc/` from server/. On main (b25719d10) it failed in 40 of 40 runs.\n\n```go\n// TestHashConcurrentWithRestore ensures that Hash does not race with Restore\n// replacing the backend. The race detector reports a failure if it does.\nfunc TestHashConcurrentWithRestore(t *testing.T) {\n\tb, _ := betesting.NewDefaultTmpBackend(t)\n\ts := NewStore(zaptest.NewLogger(t), b, &lease.FakeLessor{}, StoreConfig{})\n\ts.Put([]byte(\"foo\"), []byte(\"bar\"), lease.NoLease)\n\n\tnewBackend, _ := betesting.NewDefaultTmpBackend(t)\n\ts2 := NewStore(zaptest.NewLogger(t), newBackend, &lease.FakeLessor{}, StoreConfig{})\n\ts2.Put([]byte(\"foo\"), []byte(\"bar2\"), lease.NoLease)\n\ts2.Close()\n\n\tvar wg sync.WaitGroup\n\twg.Add(1)\n\tgo func() {\n\t\tdefer wg.Done()\n\t\tif _, _, err := s.HashStorage().Hash(); err != nil {\n\t\t\tt.Error(err)\n\t\t}\n\t}()\n\terr := s.Restore(newBackend)\n\twg.Wait()\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tcleanup(s, newBackend)\n\tb.Close()\n}\n```\n\nAnything else we need to know?\n\nThe impact looks limited. HashStorage.Hash and the Hash RPC are documented as intended for testing, and usually the call\njust hashes either the old or the new backend. I have not seen a crash or a wrong result on a running server; the race was\nfound with a unit test. One",
+      "labels": [],
+      "created_at": "2026-10-17T19:54:02Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "22cc5d9acd4a5953dfdfc2594dbeb53da89bb0d4",
+    "pr_number": 16385,
+    "pr_created_at": "2023-08-07T10:23:09Z",
+    "contributor_login": "AngstyDuck",
+    "contributor_languages": [
+      "Python",
+      "HTML",
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "etcd-io/etcd: server: default value for config file field auto-compaction-mode is n\u2026",
+      "python/cpython: bpo-44687: Fix unintended closing file error when peeking a BufferedReader object",
+      "OpenSUTD/opensutd.github.io: add description and title for jun de",
+      "OpenSUTD/DDDDDDDDDD: Hunting_for_Ds2.0",
+      "OpenSUTD/DDDDDDDDDD: Yes?",
+      "Fishbiscuit/acn-bingo-generator: MORE BUZZ",
+      "OpenSUTD/SAC-student-rules: small edit to include ways for club and non-club members to join Spac\u2026",
+      "OpenSUTD/SAC-student-rules: added approval procedures before placing public goods. this clarifies\u2026"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts5U4aAc",
+      "number": 14631,
+      "title": "concurrency.NewSession hang after etcd server is killed with SIGSTOP(19)",
+      "body": "### What happened?\r\n\r\n[`concurrency.NewSession`](https://github.com/etcd-io/etcd/blob/55500416335e959e347d368c7f8a7a0229db3f6a/client/v3/concurrency/session.go#L38) hang after etcd server is kill by SIGSTOP(19)\r\n\r\n### What did you expect to happen?\r\n\r\n`NewSession` can return error after server is killed.\r\n\r\n### How can we reproduce it (as minimally and precisely as possible)?\r\n\r\n1. start three or more etcd server nodes.\r\n2. run `main` with following codes.\r\n3. kill -19 `pidof etcd leader`\r\n\r\n```\r\npackage main\r\n\r\nimport (\r\n\t\"fmt\"\r\n\t\"time\"\r\n\r\n\t\"github.com/pingcap/log\"\r\n\tclientv3 \"go.etcd.io/etcd/client/v3\"\r\n\t\"go.etcd.io/etcd/client/v3/concurrency\"\r\n\t\"go.uber.org/zap\"\r\n)\r\n\r\nfunc initEtcdClient() *clientv3.Client {\r\n\tvar client *clientv3.Client\r\n\tvar err error\r\n\tendpoints := []string{\"172.16.5.32:2379\", \"172.16.5.32:2382\", \"172.16.5.32:2384\"}\r\n\tclient, err = clientv3.New(clientv3.Config{\r\n\t\tEndpoints:            endpoints,\r\n\t\tDialTimeout:          5 * time.Second,\r\n\t\tDialKeepAliveTimeout: 5 * time.Second,\r\n\t})\r\n\tif err != nil {\r\n\t\tfmt.Printf(\"create client fail:%v\\\\n\", err)\r\n\t\tlog.Panic(\"create client fail\", zap.Error(err))\r\n\t}\r\n\treturn client\r\n}\r\n\r\nfunc main() {\r\n\r\n\tnumber := 0\r\n\tclient := initEtcdClient()\r\n\tfor {\r\n\t\tlog.Info(\"create session begin.\", zap.Int(\"time\", number))\r\n\t\ts, err := concurrency.NewSession(client)\r\n\t\tif err != nil {\r\n\t\t\tlog.Panic(\"create client fail\", zap.Error(err))\r\n\t\t}\r\n\t\tlog.Info(\"create session finish.\", zap.Int(\"time\", number))\r\n\t\ts.Close()\r\n\t\tnumber++\r\n\t\ttime.Sleep(time.Second)\r\n\t}\r\n}\r\n\r\n``` \r\n\r\n### Anything else we need to know?\r\n\r\nIf re-create etcd client after `kill -19`, it can return error. However, in our application, the client is created at the beginning and stored to use in the while lifecycle of the application.\r\n\r\n### Etcd version (please run commands below)\r\n\r\n<details>\r\ngo.etcd.io/etcd/client/v3 v3.5.5\r\n```console\r\n$ etcd --version\r\n# paste output here\r\n\r\n$ etcdctl version\r\n# paste output here\r\n```\r\n\r\n</details>\r\n\r\n\r\n### Etcd configuration (command line flags or environment variables)\r\n\r\n<details>\r\n\r\n# paste your configuration here\r\n\r\n</details>\r\n\r\n\r\n### Etcd debug information (please run commands blow, feel free to obfuscate the IP address or FQDN in the output)\r\n\r\n<details>\r\n\r\n```console\r\n$ etcdctl member list -w table\r\n# paste output here\r\n\r\n$ etcdctl --endpoints=<member list> endpoint status -w table\r\n# paste output here\r\n```\r\n\r\n</details>\r\n\r\n\r\n### Relevant log output\r\n\r\n_No response_",
+      "labels": [
+        "type/bug",
+        "help wanted",
+        "stale",
+        "release/v3.5"
+      ],
+      "created_at": "2022-10-26T13:54:57Z"
+    }
+  },
+  {
+    "repo_full_name": "etcd-io/etcd",
+    "base_commit_oid": "b25719d10cdc41fb707b0d9f819c2529dec5d590",
+    "pr_number": 22485,
+    "pr_created_at": "2026-09-28T10:36:44Z",
+    "contributor_login": "xadips",
+    "contributor_languages": [
+      "Shell",
+      "YAML"
+    ],
+    "contributor_prior_work": [
+      "k8ssandra/k8ssandra: charts/cass-operator: add affinity and topologySpreadConstraints support",
+      "xadips/kickstart: Put btrfs on p2 and swap at the end of the disk"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOAKtHts8AAAABToxgNw",
+      "number": 22483,
+      "title": "etcdserver: v3.7 leader sends MsgApp to peers in reverse log order",
+      "body": "Not security related. Not a support request. No existing report of this send-order bug.\n\n### What happened?\n\nOn v3.7.0, v3.7.1, and main, `processMessages` walks Ready messages last to first and appends the ones it keeps, so `MsgApp` leaves the leader in reverse log order. v3.6 returned the original slice.\n\nA follower rejects a `MsgApp` that arrives before the index it depends on. The leader lowers `Next` and resends. Those rejects are not rafthttp send failures.\n\nIntroduced by f3cea0a978 (#21810), kept in 4715a5474c (#21778). raft still emits `Ready.Messages` in log order.\n\n### What did you expect to happen?\n\nSurvivors leave in Ready order. Keep the backward filter (removed members, older `MsgAppResp`, `MsgSnap`). Do not set `To = 0` on the inputs; they are pointers into raft state.\n\nPlease backport to release-3.7. v3.6 is not affected.\n\n### How can we reproduce it (as minimally and precisely as possible)?\n\nCall `processMessages` the same way `TestProcessDuplicatedAppRespMessage` does:\n\n1. MsgApp to peer 2, indexes 10, 11, 12\n2. MsgAppResp to peer 1, indexes 1 then 2\n3. MsgApp to removed peer 5\n\nOn main the kept messages come back reversed (MsgApp 12, 11, 10, then MsgAppResp 2). Expected: MsgApp 10, 11, 12, then MsgAppResp 2. Inputs are unchanged.\n\nhttps://github.com/etcd-io/etcd/blob/main/server/etcdserver/raft.go#L357-L401\n\n### Anything else we need to know?\n\nOn a cluster under sustained writes, caught-up followers receive each entry about 2.5 to 3 times. A slower member's resends fill the 4096-slot rafthttp send buffer (\"sending buffer is full\"). The cluster stays up, but clients see high latency, failed proposals, follower lag, and snapshots. v3.6.13 on the same workload does not.\n\nWith 12 KB values on a 5-member cluster, v3.7.1 sustained about half the put rate of v3.6.13. Restoring send order matched v3.6.13.\n\n### Etcd version\n\nmain, v3.7.0, and v3.7.1. The order check above is the repro.\n\n### Etcd configuration\n\nN/A\n\n### Etcd debug information\n\nN/A\n\n### Relevant log output\n\nN/A\n",
+      "labels": [
+        "area/performance",
+        "release/v3.7"
+      ],
+      "created_at": "2026-09-28T10:03:14Z"
+    }
+  },
+  {
+    "repo_full_name": "grafana/loki",
+    "base_commit_oid": "b145e0e91ab2fd76cedea1fc571ef8bde2bfcb53",
+    "pr_number": 24756,
+    "pr_created_at": "2026-09-26T19:13:08Z",
+    "contributor_login": "jmichalek132",
+    "contributor_languages": [
+      "Python",
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "grafana/mimir: fix(mixin): make MimirCacheRequestErrors able to fire",
+      "jmichalek132/lgtm-gitops: Support and document nested dashboard folders",
+      "jmichalek132/lgtm-gitops: Environment matcher by cardinality, Gate 1 deadline handshake, darwin-amd64 setup"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOB7tV1c8AAAABTZPumw",
+      "number": 24755,
+      "title": "loki-mixin: LokiCompactorHasNotSuccessfullyRunCompaction is defined twice with identical labels",
+      "body": "**Describe the bug**\n\nThe `loki_alerts` group in `production/loki-mixin/alerts.libsonnet` defines `LokiCompactorHasNotSuccessfullyRunCompaction` twice, once for \"not run in 3h since the last compaction\" and once for \"not run in 3h since startup\". Both aggregate `by (cluster, namespace)` and carry only `severity: critical`, so they produce identical label sets. Two consequences:\n\n- `promtool check rules` reports a duplicate rule on the compiled alerts, and with `--lint-fatal` it exits 3, which fails CI steps that lint rules with that flag.\n- Alertmanager routes and silences match on labels only, so the two conditions cannot be routed or silenced separately.\n\nThe expressions are mutually exclusive (the first needs a non-zero last-run timestamp, the second needs it to have stayed at zero for 3h), so they never fire together for the same cluster and namespace. The duplicate came in with #14239 and is present from v3.3.0 through main.\n\n**To Reproduce**\n\n1. Check out main (or any release since v3.3.0).\n2. Run `promtool check rules --lint-fatal production/loki-mixin-compiled/alerts.yaml`.\n\n```\nChecking production/loki-mixin-compiled/alerts.yaml\n  FAILED:\nlint error 1 duplicate rule(s) found.\nMetric: LokiCompactorHasNotSuccessfullyRunCompaction\nLabel(s):\n\tseverity: critical\nMight cause inconsistency while recording expressions\n```\n\nExit code 3 (promtool 3.13.2).\n\n**Expected behavior**\n\nEvery alert rule has a distinct label set, so `promtool check rules --lint-fatal` passes and the two conditions can be routed and silenced independently.\n\n**Proposed fix**\n\nAdd a `reason` label to each variant: `since-last-compaction` and `since-startup`. This matches the Mimir mixin, whose `CompactorNotRunningCompaction` variants carry `reason: in-last-<N>h`, `since-startup` and `consecutive-failures` ([compactor.libsonnet](https://github.com/grafana/mimir/blob/e58bddf0634485eca767467d858f76860a9f9c4c/operations/mimir-mixin/alerts/compactor.libsonnet#L27-L80)). Keeping the alert name unchanged means existing routes and silences keyed on `alertname` keep matching. Happy to open the PR.\n\n**Environment:**\n\n- Infrastructure: Kubernetes\n- Deployment tool: jsonnet (loki-mixin, rules linted with promtool)\n",
+      "labels": [
+        "component/mixin"
+      ],
+      "created_at": "2026-09-26T19:00:47Z"
+    }
+  },
+  {
+    "repo_full_name": "grafana/loki",
+    "base_commit_oid": "2d5cfc07480fb8ae40c432904b992031f0de504c",
+    "pr_number": 26591,
+    "pr_created_at": "2026-11-19T11:51:56Z",
+    "contributor_login": "matt-mercer",
+    "contributor_languages": [
+      "Shell",
+      "Python",
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "grafana/tempo: feat(metrics-generator): support per tenant config for service graphs max items",
+      "caas-team/GoKubeDownscaler: feat: add DOWNTIME_REPLICAS support to env scope",
+      "mendhak/docker-http-https-echo: basic handling of gzip content-encoding on requests as per https://gi\u2026",
+      "NHSDigital/mesh-sandbox: mesh-2009: update mesh client",
+      "NHSDigital/terraform-aws-mesh-client: mesh-2009: update python mesh-client to 3.2.1",
+      "NHSDigital/mesh-client: mesh-2009: NHS G2 authority CA certificate support",
+      "NHSDigital/terraform-aws-mesh-client: mesh-1919: terraform import rules script fixes",
+      "NHSDigital/mesh-sandbox: mesh-1943: update requirements"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOB7tV1c8AAAABffnW4g",
+      "number": 26495,
+      "title": "Loki 4.0 s3 INTELLIGENT_TIERING",
+      "body": "I note that this PR  https://github.com/grafana/loki/pull/26273 restricts s3 storage classes to STANDARD and STANDARD_IA\n\nIs there a good reason not to also permit INTELLIGENT_TIERING , which automatically migrates data between  STANDARD, STANDARD_IA and GLACIER_IR access as depending on last access time ...  ?\n\n(And I guess by inferrance, allowing INTELLIGENT_TIERING would also allow GLACIER_IR)\n\nI'm happy to open a PR to support this, but would like to understand if there's a strong reason not to \n",
+      "labels": [
+        "cloudstorage/s3"
+      ],
+      "created_at": "2026-11-15T19:33:14Z"
+    }
+  },
+  {
+    "repo_full_name": "grafana/loki",
+    "base_commit_oid": "32019f71ada697cc202b167aaf86e409eb8b5942",
+    "pr_number": 26723,
+    "pr_created_at": "2026-11-25T14:20:50Z",
+    "contributor_login": "Chanuth412-pixel",
+    "contributor_languages": [
+      "Java",
+      "Python",
+      "Go"
+    ],
+    "contributor_prior_work": [
+      "kubescape/kubescape: fix(policy): return an error when no test cases are found",
+      "kubescape/kubescape: fix(download): return errors from bulk control downloads",
+      "neuml/txtai: Skip empty filtered batches in ServiceTask",
+      "kestra-io/kestra: fix(ui): display missing branches in flowable blocks",
+      "kubescape/kubescape: fix(rules): detect node-proxy grants restricted to named nodes",
+      "neuml/txtai: Fix inconsistent label filtering in the Labels pipeline",
+      "kubescape/kubescape: fix(completion): preserve typed case and trim selected formats"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOB7tV1c8AAAABickG5Q",
+      "number": 26722,
+      "title": "LogCLI fmt command ignores output write errors",
+      "body": "Noticed that _formatLogQL_ returns nil even when writing the formatted query fails.\nI was able to reproduce this locally using a writer that returns an error.\n\nI think the function should return the write error instead of reporting success.\nI've prepared a small fix and a regression test for this.",
+      "labels": [],
+      "created_at": "2026-11-25T14:20:40Z"
+    }
+  },
+  {
+    "repo_full_name": "pydantic/pydantic",
+    "base_commit_oid": "2afbe2e7059d50210bbef708464b7c8c5ec41368",
+    "pr_number": 14435,
+    "pr_created_at": "2026-11-28T21:01:52Z",
+    "contributor_login": "terminalchai",
+    "contributor_languages": [
+      "Go",
+      "Python",
+      "TypeScript"
+    ],
+    "contributor_prior_work": [
+      "assistant-ui/assistant-ui: fix(docs): label abridged homepage snippets",
+      "assistant-ui/assistant-ui: ci(library): tracks docs changes without building docs",
+      "assistant-ui/assistant-ui: docs(pydantic-ai-durable): documents frontend working directory",
+      "assistant-ui/assistant-ui: docs: add PowerShell setup for AG-UI example",
+      "meta/astryx: docs: repair links to the search prop specification",
+      "stoewer/go-strcase: Keep lower camel case after leading separators",
+      "shanselman/gputaskman: fix(record): report recording I/O failures cleanly",
+      "webtools-dotcom/Zynlex: feat: add find-in-page match options"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOBWBCuM8AAAABjUagzA",
+      "number": 14428,
+      "title": "make install fails with nodeenv parsing Node prerelease versions",
+      "body": "### Initial Checks\n\n- [x] I confirm that I'm using Pydantic V2\n\n### Description\n\nFollowing the contributor setup instructions, `make install` fails while installing the `markdownlint-cli2` pre-commit hook. Dependency sync succeeds, but `nodeenv 1.9.1` selects Node `27.0.0-alpha.0.2.0` and fails to parse its version:\n\n```text\nValueError: invalid literal for int() with base 10: '0-alpha'\nmake: *** [install] Error 3\n```\n\nI expected `make install` to complete and install the pre-commit hooks.\n\nThis is the upstream bug reported in [ekalinin/nodeenv#453](https://github.com/ekalinin/nodeenv/issues/453), fixed in `nodeenv 1.11.1`. Pydantic\u2019s lockfile currently contains `1.9.1`. Could the locked dependency be upgraded?\n\nAs a workaround, pinning `markdownlint-cli2` to Node `26.13.1` allowed `make install` to complete.\n\n### Steps to reproduce\n\n1. Follow the contributor setup instructions.\n2. Run `make install` with a fresh pre-commit Node hook environment.\n\n```shell\nuv 0.13.10 (e3e7c1eac 2026-11-24 aarch64-apple-darwin)\nuv sync --frozen --all-groups --no-group pyodide-build --all-packages --all-extras\nChecked 147 packages in 5ms\nuv pip install pre-commit\nChecked 1 package in 2ms\nuv run pre-commit install --install-hooks\npre-commit installed at .git/hooks/pre-commit\n[INFO] Installing environment for https://github.com/DavidAnson/markdownlint-cli2.\n[INFO] Once installed this environment will be reused.\n[INFO] This may take a few minutes...\nAn unexpected error has occurred: CalledProcessError:\ncommand: ('.../.venv/bin/python', '-mnodeenv', '--prebuilt', '--clean-src', '.../node_env-default')\nreturn code: 1\nstdout: (none)\nstderr:\n     * Install prebuilt node (27.0.0-alpha.0.2.0)\n    Traceback (most recent call last):\n      File \"<frozen runpy>\", line 201, in _run_module_as_main\n      File \"<frozen runpy>\", line 87, in _run_code\n      File \".../site-packages/nodeenv.py\", line 1548, in <module>\n        main()\n      File \".../site-packages/nodeenv.py\", line 1130, in main\n        create_environment(env_dir, args)\n      File \".../site-packages/nodeenv.py\", line 1006, in create_environment\n        install_node(env_dir, src_dir, args)\n      File \".../site-packages/nodeenv.py\", line 763, in install_node\n        install_node_wrapped(env_dir, src_dir, args)\n      File \".../site-packages/nodeenv.py\", line 779, in install_node_wrapped\n        node_url = get_node_bin_url(args.node)\n      File \".../site-packages/nodeenv.py\", line 579, in get_node_bin_url\n        return get_root_url(ve",
+      "labels": [
+        "bug V2",
+        "pending"
+      ],
+      "created_at": "2026-11-28T12:39:56Z"
+    }
+  },
+  {
+    "repo_full_name": "pydantic/pydantic",
+    "base_commit_oid": "d4e72faf5749257cd7feeb27bc7ca56c423942b6",
+    "pr_number": 13717,
+    "pr_created_at": "2026-08-26T14:40:25Z",
+    "contributor_login": "MLuc24",
+    "contributor_languages": [
+      "JavaScript",
+      "Python"
+    ],
+    "contributor_prior_work": [
+      "pydantic/pydantic: Reflect `str_min_length` and `str_max_length` config in the JSON schema",
+      "pydantic/pydantic: Don't apply serialization temporal formats to validation JSON schemas",
+      "PipedreamHQ/pipedream: fix(gong): stop New Call skipping calls Gong finishes processing late",
+      "PipedreamHQ/pipedream: fix(attio): give Create Task and Create or Update Record a static prop set",
+      "PipedreamHQ/pipedream: fix(hubspot): give the shared CRM bases a static prop set"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOBWBCuM8AAAABOWupxg",
+      "number": 13716,
+      "title": "validate_by_alias=False still produces a validation JSON schema keyed by the alias",
+      "body": "### Initial Checks\n\n- [X] I confirm that I'm using Pydantic V2\n\n### Description\n\nWith `validate_by_alias=False`, the validation JSON schema still names the alias \u2014 which is the one key the model refuses.\n\n```python\nclass Model(BaseModel):\n    model_config = ConfigDict(validate_by_alias=False, validate_by_name=True)\n    my_field: str = Field(alias='myAlias')\n\nModel.model_json_schema()\n#> {'properties': {'myAlias': ...}, 'required': ['myAlias'], ...}\n\nModel(my_field='x')                          # accepted\nModel.model_validate({'myAlias': 'x'})       # ValidationError\n```\n\nSo the schema describes the opposite of the model: it requires the rejected key and omits the accepted one. `model_json_schema(by_alias=False)` produces the right document, but a caller has to know the model's config to know to ask for it.\n\n### Why this looks like an oversight rather than a decision\n\n`_get_alias_name` already picks the alias per mode, and it already returns the field name when no alias applies in that mode:\n\n```python\nelif self.mode == 'validation':\n    alias = field.get('validation_alias', name)\nelse:\n    alias = field.get('serialization_alias', name)\n```\n\nWhich is visible in behaviour today:\n\n| field | validation schema | serialization schema |\n|---|---|---|\n| `Field(serialization_alias='sAlias')` | `my_field` \u2705 | `sAlias` \u2705 |\n| `Field(validation_alias='vAlias')` | `vAlias` \u2705 | `my_field` \u2705 |\n| `Field(alias='myAlias')` + `validate_by_alias=False` | `myAlias` \u274c | `myAlias` |\n\nThe principle \"use the alias only in the mode where it applies\" is already implemented. `validate_by_alias=False` turns the validation alias off, and the generator simply does not consult it.\n\nI have a fix and regression tests ready, and will open a PR without a closing reference so it does not trip `enforce-issue-assignment`.\n\n### A related asymmetry I did not touch, because it is your call\n\n`serialize_by_alias` defaults to `False`, so with nothing but a plain `Field(alias=...)` the serialization schema already disagrees with the default dump:\n\n```python\nclass Model(BaseModel):\n    my_field: str = Field(alias='myAlias')\n\nModel(myAlias='x').model_dump_json()\n#> {\"my_field\":\"x\"}\n\nModel.model_json_schema(mode='serialization')['properties']\n#> {'myAlias': ...}\n```\n\nBy the argument above that is the same defect. But unlike `validate_by_alias=False`, which is an explicit opt-out affecting only the people who set it, `serialize_by_alias=False` is the default, so honouring it would change the serialization ",
+      "labels": [
+        "topic-json schema",
+        "bug V2"
+      ],
+      "created_at": "2026-08-26T14:39:32Z"
+    }
+  },
+  {
+    "repo_full_name": "pydantic/pydantic",
+    "base_commit_oid": "952c239fadf1f64e5d29cbf15d1696548d8ac53c",
+    "pr_number": 13714,
+    "pr_created_at": "2026-08-26T08:57:13Z",
+    "contributor_login": "MLuc24",
+    "contributor_languages": [
+      "JavaScript",
+      "Python"
+    ],
+    "contributor_prior_work": [
+      "pydantic/pydantic: Don't apply serialization temporal formats to validation JSON schemas",
+      "PipedreamHQ/pipedream: fix(gong): stop New Call skipping calls Gong finishes processing late",
+      "PipedreamHQ/pipedream: fix(attio): give Create Task and Create or Update Record a static prop set",
+      "PipedreamHQ/pipedream: fix(hubspot): give the shared CRM bases a static prop set"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOBWBCuM8AAAABOTu4kg",
+      "number": 13713,
+      "title": "str_min_length and str_max_length are enforced by the validator but absent from the JSON schema",
+      "body": "### Initial Checks\n\n- [X] I confirm that I'm using Pydantic V2\n\n### Description\n\n`str_min_length` and `str_max_length` are enforced by the validator but do not appear in the JSON schema, so a JSON Schema validator silently accepts input the model rejects.\n\n```python\nclass Model(BaseModel):\n    model_config = ConfigDict(str_min_length=3)\n    s: str\n\nModel.model_json_schema()['properties']['s']\n#> {'title': 'S', 'type': 'string'}       <-- no minLength\n\nModel(s='ab')                             #> ValidationError\njsonschema.validate({'s': 'ab'}, Model.model_json_schema())   #> accepted\n```\n\nThe same holds for `str_max_length`. This is the same class of defect as #13704 \u2014 a constraint pydantic applies that a consumer of the schema cannot see \u2014 but it comes from a different place, so that fix will not cover it.\n\n### Why it happens\n\nA field-level constraint lands on the core schema, where `GenerateJsonSchema.str_schema` finds it:\n\n```python\n'schema': {'type': 'str', 'min_length': 3}\n```\n\nA config-level one does not. It stays in the model's `config` block and is applied by pydantic-core at validation time, leaving the string node bare:\n\n```python\n{'type': 'model',\n 'schema': {'type': 'model-fields',\n            'fields': {'s': {'type': 'model-field', 'schema': {'type': 'str'}}}},   # <-- nothing here\n 'config': {'str_min_length': 3, 'title': 'Model'}}\n```\n\n`str_schema` only reads the core schema node, so the constraint is invisible to it.\n\n### Precedence\n\nWorth stating because it decides what the schema should say when both are present: a field-level length **replaces** the config one rather than narrowing it. Measured on `main` (`952c239`):\n\n| config | field | rejected lengths | schema today |\n|---|---|---|---|\n| `str_max_length=5` | \u2014 | 8, 12 | `{}` \u2014 nothing emitted |\n| \u2014 | `max_length=10` | 12 | `maxLength: 10` \u2705 |\n| `str_max_length=5` | `max_length=10` | 12 | `maxLength: 10` \u2705 |\n| `str_max_length=10` | `max_length=5` | 8, 12 | `maxLength: 5` \u2705 |\n| `str_min_length=3` | \u2014 | 1 | `{}` \u2014 nothing emitted |\n| `str_min_length=3` | `min_length=1` | none | `minLength: 1` \u2705 |\n\nSo only the config-only rows are wrong, and the fix is to fall back to the config value when the field left the key unset \u2014 the rows that already work keep working untouched.\n\n`str_strip_whitespace`, `str_to_lower` and `str_to_upper` are not affected: they transform rather than constrain, and the result is still a string, so the schema stays accurate.\n\n### Example Code\n\n```Python\nimport jsonsche",
+      "labels": [
+        "topic-json schema",
+        "bug V2"
+      ],
+      "created_at": "2026-08-26T08:56:15Z"
+    }
+  },
+  {
+    "repo_full_name": "pydantic/pydantic",
+    "base_commit_oid": "4b92ae335692f16189dcaa38fb748ce54150838f",
+    "pr_number": 12907,
+    "pr_created_at": "2026-03-10T09:06:12Z",
+    "contributor_login": "ai-man-codes",
+    "contributor_languages": [
+      "JavaScript",
+      "Python"
+    ],
+    "contributor_prior_work": [
+      "sveltejs/kit: fix: handle target attribute on remote form redirects",
+      "borgbackup/borg: testsuite: remove deprecated manual cleanup in create_cmd_test",
+      "sveltejs/svelte: fix: handle falsy dynamic components in SSR",
+      "JiyaGupta-cs/fosscu-git: [FEAT]: Added AI-man"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOBWBCuM7O_1J9",
+      "number": 12300,
+      "title": "Add `ascii_only` option to `StringConstraints`",
+      "body": "### Initial Checks\n\n- [x] I have searched Google & GitHub for similar requests and couldn't find anything\n- [x] I have read and followed [the docs](https://docs.pydantic.dev) and still think this feature is missing\n\n### Description\n\nI was recently asked for a way to require ascii-only text, and couldn't see anything better than requiring a regex accepting the ascii charset range in `StringConstraints`.\n\nI would think that an `ascii_only` option (name to be bikeshed) would be more user-friendly. It's potentially also possible to check for ascii-only characters a lot cheaper without using a regex.\n\n### Affected Components\n\n- [ ] [Compatibility between releases](https://docs.pydantic.dev/changelog/)\n- [x] [Data validation/parsing](https://docs.pydantic.dev/concepts/models/#basic-model-usage)\n- [ ] [Data serialization](https://docs.pydantic.dev/concepts/serialization/) - `.model_dump()` and `.model_dump_json()`\n- [ ] [JSON Schema](https://docs.pydantic.dev/concepts/json_schema/)\n- [ ] [Dataclasses](https://docs.pydantic.dev/concepts/dataclasses/)\n- [ ] [Model Config](https://docs.pydantic.dev/concepts/config/)\n- [ ] [Field Types](https://docs.pydantic.dev/api/types/) - adding or changing a particular data type\n- [ ] [Function validation decorator](https://docs.pydantic.dev/concepts/validation_decorator/)\n- [ ] [Generic Models](https://docs.pydantic.dev/concepts/models/#generic-models)\n- [ ] [Other Model behaviour](https://docs.pydantic.dev/concepts/models/) - `model_construct()`, pickling, private attributes, ORM mode\n- [ ] [Plugins](https://docs.pydantic.dev/) and integration with other tools - mypy, FastAPI, python-devtools, Hypothesis, VS Code, PyCharm, etc.",
+      "labels": [
+        "feature request"
+      ],
+      "created_at": "2025-10-01T09:49:45Z"
+    }
+  },
+  {
+    "repo_full_name": "pydantic/pydantic",
+    "base_commit_oid": "1a37a3d479dea9b21c7379e882bf5ec56fb94fc2",
+    "pr_number": 12825,
+    "pr_created_at": "2026-02-20T00:45:04Z",
+    "contributor_login": "navalprakhar",
+    "contributor_languages": [
+      "Python"
+    ],
+    "contributor_prior_work": [
+      "pydantic/pydantic: Track extra fields set after init in `model_fields_set`"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOHHwfAM6WuhGJ",
+      "number": 1455,
+      "title": "Remove fallback to standard union serialization for tagged unions",
+      "body": "After a few minor releases (maybe we can do this in `pydantic v2.12`ish), let's remove the tagged union fallback to union serialization and instead just fallback to inference.\r\n\r\nWe'll need to improve serialization warnings and pointers to discriminator design docs.",
+      "labels": [
+        "enhancement"
+      ],
+      "created_at": "2024-09-16T15:22:37Z"
+    }
+  },
+  {
+    "repo_full_name": "pydantic/pydantic",
+    "base_commit_oid": "af271da094e28f39235db5a366a7ab4eae17f3a6",
+    "pr_number": 12233,
+    "pr_created_at": "2025-09-07T10:13:17Z",
+    "contributor_login": "anvilpete",
+    "contributor_languages": [
+      "Batchfile",
+      "Python"
+    ],
+    "contributor_prior_work": [
+      "daviesian/kubectl-safe-apply: Add kubectl-safe-delete",
+      "pydantic/pydantic-core: Add `extra` parameter to the validate functions",
+      "kubernetes-client/python: Add support for allowWatchBookmarks to the dynamic client",
+      "kubernetes-client/python: Close the Python sockets when the Websocket closes",
+      "anvil-works/material-3-theme: Change selected_value type to `object` to prevent it being persisted",
+      "pytogo/portforward: Allow binding to local port 0",
+      "anvil-works/material-3-theme: Implement RadioGroupPanel"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOBWBCuM6GJgx1",
+      "number": 9278,
+      "title": "Configure behavior for extra fields at runtime / validation time",
+      "body": "### Initial Checks\n\n- [X] I have searched Google & GitHub for similar requests and couldn't find anything\n- [X] I have read and followed [the docs](https://docs.pydantic.dev) and still think this feature is missing\n\n### Description\n\nI would like to change the `extra` configuration of a model dynamically at runtime / validation time.\r\n\r\nExample of hypothetical implementation:\r\n\r\n```python\r\nSomeModel(BaseModel):\r\n    my_field: int\r\n    model_config = ConfigDict(extra=\"allow\")\r\n\r\ndata = SomeModel.model_validate(\r\n    {\"myfield\": 1, \"extra field\": 2},\r\n    extra=\"forbid\"  # override model config and forbid extra fields just this time\r\n)\r\n```\r\n\n\n### Affected Components\n\n- [ ] [Compatibility between releases](https://docs.pydantic.dev/changelog/)\n- [X] [Data validation/parsing](https://docs.pydantic.dev/concepts/models/#basic-model-usage)\n- [ ] [Data serialization](https://docs.pydantic.dev/concepts/serialization/) - `.model_dump()` and `.model_dump_json()`\n- [ ] [JSON Schema](https://docs.pydantic.dev/concepts/json_schema/)\n- [ ] [Dataclasses](https://docs.pydantic.dev/concepts/dataclasses/)\n- [X] [Model Config](https://docs.pydantic.dev/concepts/config/)\n- [ ] [Field Types](https://docs.pydantic.dev/api/types/) - adding or changing a particular data type\n- [ ] [Function validation decorator](https://docs.pydantic.dev/concepts/validation_decorator/)\n- [ ] [Generic Models](https://docs.pydantic.dev/concepts/models/#generic-models)\n- [ ] [Other Model behaviour](https://docs.pydantic.dev/concepts/models/) - `model_construct()`, pickling, private attributes, ORM mode\n- [ ] [Plugins](https://docs.pydantic.dev/) and integration with other tools - mypy, FastAPI, python-devtools, Hypothesis, VS Code, PyCharm, etc.",
+      "labels": [
+        "feature request",
+        "v3"
+      ],
+      "created_at": "2024-04-18T13:00:23Z"
+    }
+  },
+  {
+    "repo_full_name": "pydantic/pydantic",
+    "base_commit_oid": "5a6ff49a6e7f9c6517994d99d7ace77ad8e3fb53",
+    "pr_number": 12068,
+    "pr_created_at": "2025-07-17T13:53:06Z",
+    "contributor_login": "ollz272",
+    "contributor_languages": [
+      "Python",
+      "Rust"
+    ],
+    "contributor_prior_work": [
+      "pydantic/speedate: feat: add new from float with config func",
+      "pydantic/pydantic-core: Implement val_temporal_unit for deciding how datetimes and dates timestamps get validated.",
+      "pydantic/pydantic-core: Implement ser_json_temporal config option",
+      "pydantic/speedate: Support explicitly parsing timestamps as seconds/milliseconds",
+      "pydantic/pydantic: test: rename test with duplicate name",
+      "pydantic/pydantic: Add millisecond option to `ConfigDict.ser_json_timedelta`",
+      "pydantic/pydantic-core: feat: add 'millisecond' option to ser_json_timedelta config parameter"
+    ],
+    "ground_truth_issue": {
+      "github_id": "I_kwDOBWBCuM51Jg6I",
+      "number": 7940,
+      "title": "Please reconsider 'guessing' whether a timestamp is in milliseconds or seconds",
+      "body": "### Initial Checks\r\n\r\n- [X] I confirm that I'm using Pydantic V2\r\n\r\n### Description\r\n\r\nThe following surprising behavior recently tripped me up. When parsing datetimes from unix timestamps, Pydantic\r\ndetermines *automagically* whether you mean seconds or milliseconds:\r\n\r\n(from the [docs](https://docs.pydantic.dev/latest/api/standard_library_types/#datetimedatetime))\r\n\r\n> int or float; assumed as Unix time, i.e. seconds (if >= -2e10 and <= 2e10) or \r\n> milliseconds (if < -2e10or > 2e10) since 1 January 1970\r\n\r\nThis seems sensible at first...but if you're working with milliseconds, Pydantic will decide that most timestamps in 1970 and 1969 are just *too small*, and they *will be interpreted as seconds instead* \u2014 leading to wildly different times.\r\n\r\nWhile most Pydantic users won't encounter this, it is not a stretch to imagine some Pydantic users are handling data from the 1970s and their validation library, ironically, is silently changing their timestamps.\r\n\r\nIf you'd rather not change this, please consider adding a big red warning to the docs on the implications of this behavior on timestamps in 1970 and 1969.\r\n\r\n\r\n### Example Code\r\n\r\n```Python\r\nfrom datetime import datetime\r\nfrom pydantic import BaseModel\r\n\r\nclass Foo(BaseModel):\r\n    a: datetime\r\n\r\n# some timestamps in ms\r\nrecent = datetime(2023, 10, 4, 12, 22).timestamp() * 1000\r\napollo17_launch = datetime(1972, 12, 7, 5, 33).timestamp() * 1000\r\napollo13_launch = datetime(1970, 4, 11, 19, 13).timestamp() * 1000\r\n\r\nprint(Foo(a=recent))           # 2023-10-04 (correct)\r\nprint(Foo(a=apollo17_launch))  # 1972-12-07 (correct)\r\nprint(Foo(a=apollo13_launch))  # 2245-11-14 (INCORRECT)\r\n```\r\n\r\n\r\n### Python, Pydantic & OS Version\r\n\r\n```Text\r\npydantic version: 2.4.2\r\n        pydantic-core version: 2.10.1\r\n          pydantic-core build: profile=release pgo=false\r\n                 install path: /Users/arie/.pyenv/versions/3.12.0/envs/sandbox312/lib/python3.12/site-packages/pydantic\r\n               python version: 3.12.0 (main, Oct  3 2023, 08:33:34) [Clang 15.0.0 (clang-1500.0.40.1)]\r\n                     platform: macOS-14.0-arm64-arm-64bit\r\n             related packages: typing_extensions-4.8.0\r\n```\r\n",
+      "labels": [
+        "feature request"
+      ],
+      "created_at": "2023-10-27T12:28:33Z"
+    }
+  }
+]

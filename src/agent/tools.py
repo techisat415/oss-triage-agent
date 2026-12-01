@@ -6,13 +6,13 @@ import httpx
 import psycopg
 import redis
 from pgvector.psycopg import register_vector
-from google import genai
 from google.genai import types
 
 from src.config import settings
 from src.retrieval.hybrid_search import hybrid_search, get_embedder
 from src.retrieval.reranker import rerank_candidates
 from src.agent.schemas import PatchPlan
+from src.agent.llm import get_gemini_client, generate_with_fallback
 
 redis_client = redis.from_url(settings.redis_url, decode_responses=True)
 
@@ -181,7 +181,8 @@ def generate_patch_plan(
         issue_number: GitHub issue number.
         verified_context_summary: Summary of issue details, comments, valid repo file paths, and code snippets from inspect_repo_context.
     """
-    client = genai.Client(api_key=settings.gemini_api_key)
+    # client = genai.Client(api_key=settings.gemini_api_key)
+    client = get_gemini_client()
     prompt = f"""
     Create a concrete, accurate engineering patch plan for {repo_full_name}#{issue_number}.
     Every file_path in target_files MUST come strictly from the verified repository tree provided below.
