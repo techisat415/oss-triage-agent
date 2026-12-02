@@ -1,10 +1,12 @@
 from __future__ import annotations
+import numpy as np
 import psycopg
 from pgvector.psycopg import register_vector
-from sentence_transformers import SentenceTransformer
+from google.genai import types
 from src.config import settings
+from src.agent.llm import get_gemini_client
 
-_embedder: SentenceTransformer | None = None
+_embedder: GeminiEmbedder | None = None
 
 SIZE_BOUNDS = {
     "small": (100, 1500),
@@ -14,10 +16,49 @@ SIZE_BOUNDS = {
 }
 
 
-def get_embedder() -> SentenceTransformer:
+class GeminiEmbedder:
+    """Drop-in 768-dim embedder using Gemini API with no local PyTorch model."""
+
+    def __init__(self, model: str = "gemini-embedding-001", dims: int = 768):
+        self.client = get_gemini_client()
+        self.model = model
+        self.dims = dims
+
+    def encode(
+        self,
+        texts: str | list[str],
+        batch_size: int = 32,
+        normalize_embeddings: bool = True,
+    ) -> np.ndarray:
+        single = isinstance(texts, str)
+        items = [texts] if single else list(texts)
+        if not items:
+            return np.zeros((0, self.dims), dtype=np.float32)
+
+        all_vecs: list[list[float]] = []
+        for i in range(0, len(items), batch_size):
+            chunk = items[i : i + batch_size]
+            resp = self.client.models.embed_content(
+                model=self.model,
+                contents=chunk,
+                config=types.EmbedContentConfig(output_dimensionality=self.dims),
+            )
+            for embedding in resp.embeddings:
+                vec = np.array(embedding.values, dtype=np.float32)
+                if normalize_embeddings:
+                    norm = np.linalg.norm(vec)
+                    if norm > 0:
+                        vec = vec / norm
+                all_vecs.append(vec.tolist())
+
+        arr = np.array(all_vecs, dtype=np.float32)
+        return arr[0] if single else arr
+
+
+def get_embedder() -> GeminiEmbedder:
     global _embedder
     if _embedder is None:
-        _embedder = SentenceTransformer(settings.embedding_model)
+        _embedder = GeminiEmbedder()
     return _embedder
 
 
