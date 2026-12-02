@@ -6,21 +6,32 @@ from src.config import settings
 
 _embedder: SentenceTransformer | None = None
 
+SIZE_BOUNDS = {
+    "small": (100, 1500),
+    "medium": (1500, 15000),
+    "large": (15001, None),
+    "any": (None, None),
+}
+
+
 def get_embedder() -> SentenceTransformer:
     global _embedder
     if _embedder is None:
         _embedder = SentenceTransformer(settings.embedding_model)
     return _embedder
 
+
 def hybrid_search(
     query: str,
     profile_vec: list[float] | None = None,
     language: str | None = None,
+    repo_full_name: str | None = None,
+    repo_size: str = "medium",
+    exclude_repos: list[str] | None = None,
     max_age_days: int | None = None,
     limit: int = 50,
 ) -> list[dict]:
     embedder = get_embedder()
-    # BGE v1.5 recommends a query instruction prefix for asymmetric retrieval
     query_vec = embedder.encode(
         f"Represent this sentence for searching relevant passages: {query}",
         normalize_embeddings=True,
@@ -35,9 +46,27 @@ def hybrid_search(
         "limit": limit,
     }
 
-    if language:
-        filters.append("LOWER(r.primary_language) = LOWER(%(language)s)")
-        params["language"] = language
+    if repo_full_name:
+        filters.append("LOWER(i.repo_full_name) = LOWER(%(repo_full_name)s)")
+        params["repo_full_name"] = repo_full_name
+    else:
+        if language:
+            filters.append("LOWER(r.primary_language) = LOWER(%(language)s)")
+            params["language"] = language
+
+        if repo_size in SIZE_BOUNDS:
+            min_stars, max_stars = SIZE_BOUNDS[repo_size]
+            if min_stars is not None:
+                filters.append("r.stars >= %(min_stars)s")
+                params["min_stars"] = min_stars
+            if max_stars is not None:
+                filters.append("r.stars <= %(max_stars)s")
+                params["max_stars"] = max_stars
+
+    if exclude_repos:
+        filters.append("NOT (LOWER(i.repo_full_name) = ANY(%(exclude_repos)s))")
+        params["exclude_repos"] = [r.lower() for r in exclude_repos]
+
     if max_age_days is not None:
         filters.append("i.created_at >= NOW() - (%(max_age_days)s || ' days')::interval")
         params["max_age_days"] = max_age_days
@@ -45,43 +74,54 @@ def hybrid_search(
     where_clause = " AND ".join(filters)
 
     sql = f"""
-    WITH filtered_issues AS (
-        SELECT i.*, r.primary_language, r.stars
+    WITH dense_candidates AS (
+        SELECT
+            i.id,
+            ROW_NUMBER() OVER (ORDER BY i.embedding <=> %(query_vec)s::vector) AS dense_rank
         FROM issues i
         JOIN repositories r ON i.repo_full_name = r.full_name
         WHERE {where_clause}
-    ),
-    vector_candidates AS (
-        SELECT id, ROW_NUMBER() OVER (ORDER BY embedding <=> %(query_vec)s::vector) AS rank
-        FROM filtered_issues
-        ORDER BY embedding <=> %(query_vec)s::vector
+        ORDER BY i.embedding <=> %(query_vec)s::vector
         LIMIT 100
     ),
     lexical_candidates AS (
-        SELECT id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(search_tsv, plainto_tsquery('english', %(query_text)s)) DESC) AS rank
-        FROM filtered_issues
-        WHERE search_tsv @@ plainto_tsquery('english', %(query_text)s)
-        ORDER BY ts_rank_cd(search_tsv, plainto_tsquery('english', %(query_text)s)) DESC
+        SELECT
+            i.id,
+            ROW_NUMBER() OVER (
+                ORDER BY ts_rank_cd(i.fts_doc, plainto_tsquery('english', %(query_text)s)) DESC
+            ) AS lexical_rank
+        FROM issues i
+        JOIN repositories r ON i.repo_full_name = r.full_name
+        WHERE {where_clause}
+          AND i.fts_doc @@ plainto_tsquery('english', %(query_text)s)
         LIMIT 100
+    ),
+    rrf_scores AS (
+        SELECT
+            COALESCE(d.id, l.id) AS issue_id,
+            COALESCE(1.0 / (60 + d.dense_rank), 0.0) +
+            COALESCE(1.0 / (60 + l.lexical_rank), 0.0) AS rrf_score
+        FROM dense_candidates d
+        FULL OUTER JOIN lexical_candidates l ON d.id = l.id
     )
     SELECT
-        f.id,
-        f.repo_full_name,
-        f.issue_number,
-        f.title,
-        f.body,
-        f.labels,
-        f.comment_count,
-        f.maintainer_replied,
-        f.primary_language,
-        f.created_at,
-        (COALESCE(1.0 / (60 + v.rank), 0.0) + COALESCE(1.0 / (60 + l.rank), 0.0)) AS rrf_score,
-        (1.0 - (f.embedding <=> %(ref_vec)s::vector)) AS profile_similarity
-    FROM filtered_issues f
-    LEFT JOIN vector_candidates v ON f.id = v.id
-    LEFT JOIN lexical_candidates l ON f.id = l.id
-    WHERE v.id IS NOT NULL OR l.id IS NOT NULL
-    ORDER BY rrf_score DESC
+        i.id,
+        i.repo_full_name,
+        i.issue_number,
+        i.title,
+        i.body,
+        i.labels,
+        i.comment_count,
+        i.maintainer_replied,
+        i.created_at,
+        r.primary_language,
+        r.stars,
+        rrf.rrf_score,
+        (1.0 - (i.embedding <=> %(ref_vec)s::vector)) AS profile_similarity
+    FROM rrf_scores rrf
+    JOIN issues i ON rrf.issue_id = i.id
+    JOIN repositories r ON i.repo_full_name = r.full_name
+    ORDER BY rrf.rrf_score DESC
     LIMIT %(limit)s;
     """
 

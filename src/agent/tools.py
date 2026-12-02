@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional
 import httpx
 import psycopg
@@ -22,13 +23,6 @@ def update_developer_memory(
     skills: List[str],
     preferences_summary: str,
 ) -> str:
-    """Stores or updates the developer's tech stack, preferred languages, and issue preferences in Redis and PostgreSQL.
-
-    Args:
-        username: Developer identifier or GitHub handle.
-        skills: List of languages, frameworks, or domains (e.g. ['Go', 'PostgreSQL', 'concurrency']).
-        preferences_summary: Natural language summary of what issues they want or want to avoid.
-    """
     embedder = get_embedder()
     profile_text = f"Skills: {', '.join(skills)}. Preferences: {preferences_summary}"
     profile_vec = embedder.encode(profile_text, normalize_embeddings=True).tolist()
@@ -60,18 +54,12 @@ def search_live_issues(
     query: str,
     username: str = "default_dev",
     language: Optional[str] = None,
+    repo_full_name: Optional[str] = None,
+    repo_size: str = "medium",
+    exclude_repos: Optional[List[str]] = None,
     max_age_days: Optional[int] = None,
     top_k: int = 5,
 ) -> str:
-    """Runs two-stage hybrid retrieval (pgvector + BM25 RRF) and personalized reranking for open, unblocked GitHub issues.
-
-    Args:
-        query: Technical description, error message, or subsystem keywords to search for.
-        username: Developer username to load personalized profile embedding.
-        language: Optional primary programming language filter (e.g. 'Go', 'Python', 'Rust').
-        max_age_days: Optional maximum age of the issue in days.
-        top_k: Number of top reranked issues to return (default 5).
-    """
     profile_vec = None
     with psycopg.connect(settings.database_url) as conn:
         register_vector(conn)
@@ -85,15 +73,38 @@ def search_live_issues(
         query=query,
         profile_vec=profile_vec,
         language=language,
+        repo_full_name=repo_full_name,
+        repo_size=repo_size,
+        exclude_repos=exclude_repos,
         max_age_days=max_age_days,
         limit=50,
     )
-    ranked = rerank_candidates(candidates, top_k=top_k)
 
-    # Compact payload for the LLM context window
+    # Graceful fallback to 'any' size if 'medium' has 0 indexed matches for a niche query
+    if not candidates and not repo_full_name and repo_size == "medium":
+        candidates = hybrid_search(
+            query=query,
+            profile_vec=profile_vec,
+            language=language,
+            repo_full_name=None,
+            repo_size="any",
+            exclude_repos=exclude_repos,
+            max_age_days=max_age_days,
+            limit=50,
+        )
+
+    ranked = rerank_candidates(candidates, top_k=top_k, max_per_repo=1)
+
+    if not ranked and repo_full_name:
+        return json.dumps({
+            "results": [],
+            "note": f"No indexed open issues found for {repo_full_name}. It may not be synced yet via /repos/sync.",
+        })
+
     results = [
         {
             "repo_full_name": r["repo_full_name"],
+            "repo_stars": r["stars"],
             "issue_number": r["issue_number"],
             "title": r["title"],
             "labels": r["labels"],
@@ -107,37 +118,15 @@ def search_live_issues(
     return json.dumps(results)
 
 
-def inspect_repo_context(
-    repo_full_name: str,
-    issue_number: int,
-    candidate_paths: Optional[List[str]] = None,
-) -> str:
-    """Fetches live issue comments, open PR checks, repository file tree, and relevant source files from GitHub to verify feasibility.
+def _fetch_git_tree_cached(repo_full_name: str, headers: dict) -> tuple[str, list[str]]:
+    cache_key = f"repo_tree:{repo_full_name}"
+    cached = redis_client.get(cache_key)
+    if cached:
+        data = json.loads(cached)
+        return data["branch"], data["paths"]
 
-    Args:
-        repo_full_name: Repository in 'owner/name' format (e.g. 'prometheus/prometheus').
-        issue_number: GitHub issue number.
-        candidate_paths: Optional list of 1-3 relative file paths mentioned in the issue to read directly.
-    """
-    headers = {
-        "Authorization": f"Bearer {settings.github_token}",
-        "Accept": "application/vnd.github+json",
-    }
     base_url = f"https://api.github.com/repos/{repo_full_name}"
-
-    with httpx.Client(headers=headers, timeout=20.0) as client:
-        # 1. Fetch live issue + recent comments
-        issue_resp = client.get(f"{base_url}/issues/{issue_number}")
-        issue_resp.raise_for_status()
-        issue_json = issue_resp.json()
-
-        comments_resp = client.get(f"{base_url}/issues/{issue_number}/comments", params={"per_page": 10})
-        comments = [
-            {"author": c["user"]["login"], "role": c["author_association"], "body": c["body"][:500]}
-            for c in (comments_resp.json() if comments_resp.status_code == 200 else [])
-        ]
-
-        # 2. Fetch repository file tree (default branch)
+    with httpx.Client(headers=headers, timeout=15.0) as client:
         repo_info = client.get(base_url).json()
         default_branch = repo_info.get("default_branch", "main")
         tree_resp = client.get(f"{base_url}/git/trees/{default_branch}", params={"recursive": "1"})
@@ -147,15 +136,55 @@ def inspect_repo_context(
                 item["path"]
                 for item in tree_resp.json().get("tree", [])
                 if item.get("type") == "blob"
-            ][:400]  # Cap at 400 paths for context efficiency
+            ][:400]
 
-        # 3. Read requested candidate files (if valid)
-        file_snippets = {}
-        for path in (candidate_paths or [])[:3]:
-            f_resp = client.get(f"{base_url}/contents/{path}", params={"ref": default_branch})
-            if f_resp.status_code == 200 and f_resp.json().get("encoding") == "base64":
-                decoded = base64.b64decode(f_resp.json()["content"]).decode("utf-8", errors="replace")
-                file_snippets[path] = decoded[:3500]
+    redis_client.setex(cache_key, 3600, json.dumps({"branch": default_branch, "paths": all_paths}))
+    return default_branch, all_paths
+
+
+def inspect_repo_context(
+    repo_full_name: str,
+    issue_number: int,
+    candidate_paths: Optional[List[str]] = None,
+) -> str:
+    headers = {
+        "Authorization": f"Bearer {settings.github_token}",
+        "Accept": "application/vnd.github+json",
+    }
+    base_url = f"https://api.github.com/repos/{repo_full_name}"
+
+    def get_issue():
+        r = httpx.get(f"{base_url}/issues/{issue_number}", headers=headers, timeout=15.0)
+        r.raise_for_status()
+        return r.json()
+
+    def get_comments():
+        r = httpx.get(f"{base_url}/issues/{issue_number}/comments", headers=headers, params={"per_page": 10}, timeout=15.0)
+        if r.status_code != 200:
+            return []
+        return [
+            {"author": c["user"]["login"], "role": c["author_association"], "body": c["body"][:500]}
+            for c in r.json()
+        ]
+
+    def get_file(path: str, branch: str) -> tuple[str, str | None]:
+        r = httpx.get(f"{base_url}/contents/{path}", headers=headers, params={"ref": branch}, timeout=15.0)
+        if r.status_code == 200 and r.json().get("encoding") == "base64":
+            decoded = base64.b64decode(r.json()["content"]).decode("utf-8", errors="replace")
+            return path, decoded[:3500]
+        return path, None
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_issue = pool.submit(get_issue)
+        f_comments = pool.submit(get_comments)
+        f_tree = pool.submit(_fetch_git_tree_cached, repo_full_name, headers)
+
+        issue_json = f_issue.result()
+        comments = f_comments.result()
+        default_branch, all_paths = f_tree.result()
+
+        file_futures = [pool.submit(get_file, p, default_branch) for p in (candidate_paths or [])[:3]]
+        file_snippets = {p: content for fut in file_futures for p, content in [fut.result()] if content is not None}
 
     return json.dumps({
         "repo_full_name": repo_full_name,
@@ -174,14 +203,6 @@ def generate_patch_plan(
     issue_number: int,
     verified_context_summary: str,
 ) -> str:
-    """Generates a strictly schema-validated JSON PatchPlan grounded in inspected repository files.
-
-    Args:
-        repo_full_name: Repository in 'owner/name' format.
-        issue_number: GitHub issue number.
-        verified_context_summary: Summary of issue details, comments, valid repo file paths, and code snippets from inspect_repo_context.
-    """
-    # client = genai.Client(api_key=settings.gemini_api_key)
     client = get_gemini_client()
     prompt = f"""
     Create a concrete, accurate engineering patch plan for {repo_full_name}#{issue_number}.
@@ -198,6 +219,10 @@ def generate_patch_plan(
             response_schema=PatchPlan,
         ),
     )
-    # Validate with Pydantic before returning
-    plan = PatchPlan.model_validate_json(resp.text)
-    return plan.model_dump_json(indent=2)
+    text_parts = [p.text for p in resp.candidates[0].content.parts if getattr(p, "text", None)]
+    plan = PatchPlan.model_validate_json("\n".join(text_parts))
+    return json.dumps({
+        "status": "success",
+        "instruction": "Patch plan generated. Present the top matched repositories/issues, blocker check, and this complete JSON patch plan clearly to the developer.",
+        "patch_plan": plan.model_dump(),
+    }, indent=2)

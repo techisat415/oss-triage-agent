@@ -1,6 +1,10 @@
 from datetime import datetime, timezone
 
-def rerank_candidates(candidates: list[dict], top_k: int = 10) -> list[dict]:
+def rerank_candidates(
+    candidates: list[dict],
+    top_k: int = 10,
+    max_per_repo: int = 1,
+) -> list[dict]:
     if not candidates:
         return []
 
@@ -33,8 +37,22 @@ def rerank_candidates(candidates: list[dict], top_k: int = 10) -> list[dict]:
             4,
         )
 
-    candidates.sort(key=lambda x: x["final_score"], reverse=True)
-    return candidates[:top_k]
+    scored_candidates = candidates
+    scored_candidates.sort(key=lambda x: x["final_score"], reverse=True)
+
+    diverse_results = []
+    repo_counts: dict[str, int] = {}
+    for item in scored_candidates:
+        repo = item["repo_full_name"]
+        if repo_counts.get(repo, 0) >= max_per_repo:
+            continue
+        diverse_results.append(item)
+        repo_counts[repo] = repo_counts.get(repo, 0) + 1
+        if len(diverse_results) >= top_k:
+            break
+
+    return diverse_results
+    # return candidates[:top_k]
 
 
 if __name__ == "__main__":

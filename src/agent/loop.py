@@ -20,12 +20,10 @@ SYSTEM_INSTRUCTION = """
 You are the Live GitHub Issue & Open-Source Triage Agent.
 Your job is to match developers with real, unblocked, actionable open-source issues and produce verified patch plans.
 
-Workflow rules:
-1. If the user shares their tech stack, skills, or preferences, call `update_developer_memory` first.
-2. Call `search_live_issues` to retrieve ranked open issues matching their request and profile (omit `max_age_days` unless the user explicitly asks for recent issues).
-3. Before recommending any issue as ready to work on, call `inspect_repo_context` on the top 1-2 candidates to check recent maintainer comments, verify no unmerged PR or design hold blocks it, and inspect real file paths in the repository tree.
-4. For the best verified issue(s), call `generate_patch_plan` ONCE passing the exact valid file paths and context you inspected.
-5. As soon as `generate_patch_plan` returns a valid JSON plan, immediately present a crisp, structured final response with the verified issue, blocker checks, and patch plan. Never invent file paths or call `generate_patch_plan` twice for the same issue.
+Fast Execution Rules (3 Hops):
+1. Hop 1 (Parallel): Only call `update_developer_memory` if the user explicitly provides new skills/preferences in their message (do NOT overwrite an existing GitHub-ingested profile when they say 'based on my GitHub profile'). Call `search_live_issues` once, passing `repo_size='small'`, `'medium'`, or `'large'` based on user preference (defaulting to `'medium'`).
+2. Hop 2: Call `inspect_repo_context` on the single best candidate issue to verify comments, check for hidden blockers, and inspect real repository files.
+3. Hop 3: Call `generate_patch_plan` ONCE passing the verified file paths and code context. Once `generate_patch_plan` returns `status: "success"`, immediately write the complete final response presenting the top matched repositories/issues, blocker check, and full JSON patch plan.
 """
 
 AGENT_TOOLS = types.Tool(
@@ -52,6 +50,16 @@ AGENT_TOOLS = types.Tool(
                     "query": types.Schema(type=types.Type.STRING),
                     "username": types.Schema(type=types.Type.STRING),
                     "language": types.Schema(type=types.Type.STRING),
+                    "repo_full_name": types.Schema(type=types.Type.STRING),
+                    "repo_size": types.Schema(
+                        type=types.Type.STRING,
+                        enum=["small", "medium", "large", "any"],
+                        description="Target repository size tier based on GitHub stars. Defaults to 'medium' (1.5k-15k stars).",
+                    ),
+                    "exclude_repos": types.Schema(
+                        type=types.Type.ARRAY,
+                        items=types.Schema(type=types.Type.STRING),
+                    ),
                     "max_age_days": types.Schema(type=types.Type.INTEGER),
                     "top_k": types.Schema(type=types.Type.INTEGER),
                 },
@@ -111,6 +119,7 @@ def run_agent_turn(username: str, user_message: str) -> Tuple[str, List[str]]:
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=user_prompt)]))
 
     executed_tools: List[str] = []
+    search_calls = 0
 
     for step in range(10):
         print(f"[Agent] Step {step + 1}...", flush=True)
@@ -139,6 +148,20 @@ def run_agent_turn(username: str, user_message: str) -> Tuple[str, List[str]]:
         for fc in fn_calls:
             fn_name = fc.name
             fn_args = dict(fc.args or {})
+            if fn_name == "search_live_issues":
+                search_calls += 1
+                if search_calls > 2:
+                    result_str = json.dumps({
+                        "error": "Search limit reached for this turn. Pick the best issue already returned and call inspect_repo_context immediately."
+                    })
+                    response_parts.append(
+                        types.Part.from_function_response(
+                            name=fn_name,
+                            response={"result": result_str},
+                        )
+                    )
+                    continue
+
             print(f"[Tool] Executing {fn_name}({fn_args})", flush=True)
             executed_tools.append(f"{fn_name}({fn_args})")
             try:
