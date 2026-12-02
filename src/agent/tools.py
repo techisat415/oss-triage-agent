@@ -67,7 +67,8 @@ def search_live_issues(
             cur.execute("SELECT profile_embedding FROM developer_profiles WHERE username = %s", (username,))
             row = cur.fetchone()
             if row and row[0] is not None:
-                profile_vec = row[0].tolist()
+                val = row[0]
+                profile_vec = val.tolist() if hasattr(val, "tolist") else list(val)
 
     candidates = hybrid_search(
         query=query,
