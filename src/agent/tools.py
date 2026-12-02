@@ -231,7 +231,6 @@ def generate_patch_plan(
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=PatchPlan,
-            thinking_config=types.ThinkingConfig(thinking_budget=0),
         ),
     )
     text_parts = [p.text for p in resp.candidates[0].content.parts if getattr(p, "text", None)]

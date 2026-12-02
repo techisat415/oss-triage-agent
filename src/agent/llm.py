@@ -3,10 +3,10 @@ from google import genai
 from google.genai import types, errors
 from src.config import settings
 
-CANDIDATE_MODELS = [
+CANDIDATE_MODELS = list(dict.fromkeys([
     settings.llm_model,
-    "gemini-2.5-flash-lite",
-]
+    settings.fallback_llm_model,
+]))
 
 def get_gemini_client() -> genai.Client:
     return genai.Client(

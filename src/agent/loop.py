@@ -143,7 +143,6 @@ def run_agent_turn(
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_INSTRUCTION,
                 tools=[AGENT_TOOLS],
-                thinking_config=types.ThinkingConfig(thinking_budget=0),
             ),
         )
 
