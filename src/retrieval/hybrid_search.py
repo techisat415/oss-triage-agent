@@ -1,12 +1,16 @@
 from __future__ import annotations
+import hashlib
+import json
 import numpy as np
 import psycopg
 from pgvector.psycopg import register_vector
 from google.genai import types
+import redis
 from src.config import settings
 from src.agent.llm import get_gemini_client
 
 _embedder: GeminiEmbedder | None = None
+redis_client = redis.from_url(settings.redis_url, decode_responses=True)
 
 SIZE_BOUNDS = {
     "small": (100, 1500),
@@ -72,11 +76,18 @@ def hybrid_search(
     max_age_days: int | None = None,
     limit: int = 50,
 ) -> list[dict]:
-    embedder = get_embedder()
-    query_vec = embedder.encode(
-        f"Represent this sentence for searching relevant passages: {query}",
-        normalize_embeddings=True,
-    ).tolist()
+    query_hash = hashlib.sha256(query.encode("utf-8")).hexdigest()
+    cache_key = f"emb_cache:{query_hash}"
+    cached_vec = redis_client.get(cache_key)
+    if cached_vec is not None:
+        query_vec = json.loads(cached_vec)
+    else:
+        embedder = get_embedder()
+        query_vec = embedder.encode(
+            f"Represent this sentence for searching relevant passages: {query}",
+            normalize_embeddings=True,
+        ).tolist()
+        redis_client.setex(cache_key, 86400, json.dumps(query_vec))
     ref_vec = profile_vec if profile_vec is not None else query_vec
 
     filters = ["i.state = 'OPEN'", "i.has_linked_pr = FALSE"]

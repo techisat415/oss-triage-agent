@@ -442,7 +442,7 @@
         const res = await fetch("/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, message }),
+          body: JSON.stringify({ username, message, reset_history: true }),
         });
         const responseText = await res.text();
         let data;

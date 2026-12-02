@@ -6,8 +6,8 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     database_url: str = "postgresql://triage:triage_dev_password@localhost:5432/oss_triage"
     redis_url: str = "redis://localhost:6379/0"
-    llm_model: str = "gemini-3.5-flash-lite"
-    fallback_llm_model: str = "gemini-3.8-flash-lite"
+    llm_model: str = "gemini-2.5-flash"
+    fallback_llm_model: str = "gemini-2.5-flash-lite"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

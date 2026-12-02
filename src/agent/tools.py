@@ -117,6 +117,11 @@ def search_live_issues(
         }
         for r in ranked
     ]
+    if not ranked:
+        return json.dumps({
+            "results": [],
+            "note": "Database returned 0 matching indexed issues for this filter. Do NOT invent or guess repositories like octocat/Hello-World. Tell the user to click 'Sync GitHub Profile' or run POST /repos/discover to index repositories first.",
+        })
     return json.dumps(results)
 
 
@@ -149,6 +154,11 @@ def inspect_repo_context(
     issue_number: int,
     candidate_paths: Optional[List[str]] = None,
 ) -> str:
+    if repo_full_name.lower() == "octocat/hello-world":
+        return json.dumps({
+            "error": "octocat/Hello-World is a dummy placeholder repo and is forbidden. Call search_live_issues first to retrieve real indexed repositories from PostgreSQL."
+        })
+
     headers = {
         "Authorization": f"Bearer {settings.github_token}",
         "Accept": "application/vnd.github+json",
@@ -221,6 +231,7 @@ def generate_patch_plan(
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=PatchPlan,
+            thinking_config=types.ThinkingConfig(thinking_budget=0),
         ),
     )
     text_parts = [p.text for p in resp.candidates[0].content.parts if getattr(p, "text", None)]

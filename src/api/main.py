@@ -116,5 +116,5 @@ def trigger_repo_discovery(req: DiscoverRequest, background_tasks: BackgroundTas
 
 @app.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest):
-    reply, tools_used = run_agent_turn(req.username, req.message)
+    reply, tools_used = run_agent_turn(req.username, req.message, reset_history=req.reset_history)
     return ChatResponse(reply=reply, tool_calls_executed=tools_used)

@@ -29,6 +29,8 @@ Fast Execution Rules (3 Hops):
    - **Maintainer Status:** ...
    - **Blocker Check:** ...
    Followed by the `### Verified JSON Patch Plan` fenced `json` code block.
+
+- Strict Grounding Rule: ONLY recommend repositories and issues actually returned by `search_live_issues` or verified via `inspect_repo_context`. NEVER invent or fall back to placeholder repositories (such as `octocat/Hello-World`). If `search_live_issues` returns 0 results, tell the user that no matching issues are indexed yet and prompt them to sync their GitHub profile or index a repository.
 """
 
 AGENT_TOOLS = types.Tool(
@@ -108,9 +110,16 @@ TOOL_DISPATCH = {
 }
 
 
-def run_agent_turn(username: str, user_message: str) -> Tuple[str, List[str]]:
-    client = get_gemini_client()
+def run_agent_turn(
+    username: str,
+    user_message: str,
+    reset_history: bool = False,
+) -> Tuple[str, List[str]]:
     session_key = f"chat_history:{username}"
+    if reset_history:
+        redis_client.delete(session_key)
+
+    client = get_gemini_client()
 
     raw_history = redis_client.lrange(session_key, -10, -1)
     contents: List[types.Content] = []
@@ -134,6 +143,7 @@ def run_agent_turn(username: str, user_message: str) -> Tuple[str, List[str]]:
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_INSTRUCTION,
                 tools=[AGENT_TOOLS],
+                thinking_config=types.ThinkingConfig(thinking_budget=0),
             ),
         )
 

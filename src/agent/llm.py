@@ -5,7 +5,6 @@ from src.config import settings
 
 CANDIDATE_MODELS = [
     settings.llm_model,
-    "gemini-3.8-flash-lite",
     "gemini-2.5-flash-lite",
 ]
 

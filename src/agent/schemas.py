@@ -22,6 +22,7 @@ class PatchPlan(BaseModel):
 class ChatRequest(BaseModel):
     username: str = Field(default="default_dev")
     message: str
+    reset_history: bool = False
 
 class ChatResponse(BaseModel):
     reply: str
