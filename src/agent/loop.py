@@ -183,6 +183,28 @@ def run_agent_turn(
             except Exception as e:
                 result_str = json.dumps({"error": str(e)})
 
+            if fn_name == "generate_patch_plan":
+                parsed = json.loads(result_str)
+                if parsed.get("status") == "success" and "patch_plan" in parsed:
+                    plan = parsed["patch_plan"]
+                    repo = plan.get("repo_full_name", "")
+                    num = plan.get("issue_number", "")
+                    title = plan.get("issue_title", "")
+                    blockers = ", ".join(plan.get("blocker_warnings") or []) or "No hidden blockers detected."
+                    final_text = (
+                        f"### Top Match Overview\n"
+                        f"- **Repository:** [{repo}](https://github.com/{repo})\n"
+                        f"- **Actionable Issue:** [#{num}: {title}](https://github.com/{repo}/issues/{num})\n"
+                        f"- **Feasibility Score:** {plan.get('feasibility_score', 'N/A')}/10\n"
+                        f"- **Blocker Check:** {blockers}\n\n"
+                        f"### Verified JSON Patch Plan\n"
+                        f"```json\n{json.dumps(parsed, indent=2)}\n```"
+                    )
+                    redis_client.rpush(session_key, json.dumps({"role": "user", "text": user_prompt}))
+                    redis_client.rpush(session_key, json.dumps({"role": "model", "text": final_text}))
+                    redis_client.expire(session_key, 86400)
+                    return final_text, executed_tools
+
             response_parts.append(
                 types.Part.from_function_response(
                     name=fn_name,
