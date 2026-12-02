@@ -2,6 +2,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import List, Optional
 from fastapi import FastAPI, BackgroundTasks, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from src.agent.schemas import ChatRequest, ChatResponse
@@ -48,6 +49,10 @@ class DiscoverRequest(BaseModel):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+@app.get("/")
+def serve_ui():
+    return FileResponse("static/index.html")
 
 
 @app.post("/profile/github")

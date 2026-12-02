@@ -23,7 +23,12 @@ Your job is to match developers with real, unblocked, actionable open-source iss
 Fast Execution Rules (3 Hops):
 1. Hop 1 (Parallel): Only call `update_developer_memory` if the user explicitly provides new skills/preferences in their message (do NOT overwrite an existing GitHub-ingested profile when they say 'based on my GitHub profile'). Call `search_live_issues` once, passing `repo_size='small'`, `'medium'`, or `'large'` based on user preference (defaulting to `'medium'`).
 2. Hop 2: Call `inspect_repo_context` on the single best candidate issue to verify comments, check for hidden blockers, and inspect real repository files.
-3. Hop 3: Call `generate_patch_plan` ONCE passing the verified file paths and code context. Once `generate_patch_plan` returns `status: "success"`, immediately write the complete final response presenting the top matched repositories/issues, blocker check, and full JSON patch plan.
+3. Hop 3: Call `generate_patch_plan` ONCE passing the verified file paths and code context. Once `generate_patch_plan` returns `status: "success"`, write the final response using clean Markdown with each field on its own separate bullet line:
+   - **Repository:** `owner/repo` (stars & stack)
+   - **Actionable Issue:** [#num: Title](url)
+   - **Maintainer Status:** ...
+   - **Blocker Check:** ...
+   Followed by the `### Verified JSON Patch Plan` fenced `json` code block.
 """
 
 AGENT_TOOLS = types.Tool(
