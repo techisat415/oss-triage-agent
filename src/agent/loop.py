@@ -21,7 +21,7 @@ You are the Live GitHub Issue & Open-Source Triage Agent.
 Your job is to match developers with real, unblocked, actionable open-source issues and produce verified patch plans.
 
 Fast Execution Rules (3 Hops):
-1. Hop 1 (Parallel): Only call `update_developer_memory` if the user explicitly provides new skills/preferences in their message (do NOT overwrite an existing GitHub-ingested profile when they say 'based on my GitHub profile'). Call `search_live_issues` once, passing `repo_size='small'`, `'medium'`, or `'large'` based on user preference (defaulting to `'medium'`).
+1. Hop 1 (Parallel): Only call `update_developer_memory` if the user explicitly provides new skills/preferences in their message (do NOT overwrite an existing GitHub-ingested profile when they say 'based on my GitHub profile'). Call `search_live_issues` once, passing `repo_size='small'`, `'medium'`, or `'large'` based on user preference (defaulting to `'medium'`), and set `top_k` to the number of issues requested by the user (defaulting to `3`).
 2. Hop 2: Call `inspect_repo_context` on the single best candidate issue to verify comments, check for hidden blockers, and inspect real repository files.
 3. Hop 3: Call `generate_patch_plan` ONCE passing the verified file paths and code context. Once `generate_patch_plan` returns `status: "success"`, write the final response using clean Markdown with each field on its own separate bullet line (always include clickable links for both the repository and the issue):
    - **Repository:** [owner/repo](https://github.com/owner/repo) (stars & stack)
@@ -68,7 +68,10 @@ AGENT_TOOLS = types.Tool(
                         items=types.Schema(type=types.Type.STRING),
                     ),
                     "max_age_days": types.Schema(type=types.Type.INTEGER),
-                    "top_k": types.Schema(type=types.Type.INTEGER),
+                    "top_k": types.Schema(
+                        type=types.Type.INTEGER,
+                        description="Number of issues to return (default 3).",
+                    ),
                 },
                 required=["query"],
             ),
@@ -134,6 +137,7 @@ def run_agent_turn(
 
     executed_tools: List[str] = []
     search_calls = 0
+    latest_candidates: List[dict] = []
 
     for step in range(10):
         print(f"[Agent] Step {step + 1}...", flush=True)
@@ -183,20 +187,74 @@ def run_agent_turn(
             except Exception as e:
                 result_str = json.dumps({"error": str(e)})
 
+            if fn_name == "search_live_issues":
+                search_parsed = json.loads(result_str)
+                if isinstance(search_parsed, list):
+                    latest_candidates = search_parsed
+                elif isinstance(search_parsed, dict):
+                    latest_candidates = (
+                        search_parsed.get("matches")
+                        or search_parsed.get("issues")
+                        or search_parsed.get("results")
+                        or []
+                    )
+
             if fn_name == "generate_patch_plan":
                 parsed = json.loads(result_str)
                 if parsed.get("status") == "success" and "patch_plan" in parsed:
                     plan = parsed["patch_plan"]
-                    repo = plan.get("repo_full_name", "")
-                    num = plan.get("issue_number", "")
-                    title = plan.get("issue_title", "")
-                    blockers = ", ".join(plan.get("blocker_warnings") or []) or "No hidden blockers detected."
+                    plan_repo = plan.get("repo_full_name", "")
+                    plan_num = plan.get("issue_number", "")
+                    plan_blockers = ", ".join(plan.get("blocker_warnings") or []) or "No hidden blockers detected."
+
+                    items = latest_candidates or [{
+                        "repo_full_name": plan_repo,
+                        "issue_number": plan_num,
+                        "issue_title": plan.get("issue_title", ""),
+                    }]
+
+                    match_sections: List[str] = []
+                    for idx, item in enumerate(items, start=1):
+                        repo = item.get("repo_full_name") or item.get("repo") or plan_repo
+                        num = item.get("issue_number") or item.get("number") or plan_num
+                        title = item.get("issue_title") or item.get("title") or ""
+                        stars = item.get("repo_stars", item.get("stars"))
+                        star_suffix = f" (★ {stars})" if stars is not None else ""
+
+                        is_verified_target = repo == plan_repo and str(num) == str(plan_num)
+                        if is_verified_target:
+                            feasibility = f"{plan.get('feasibility_score', 'N/A')}/10 (Deep-verified)"
+                            blocker_text = plan_blockers
+                        else:
+                            raw_score = (
+                                item.get("feasibility_score")
+                                or item.get("final_score")
+                                or item.get("rerank_score")
+                                or item.get("score")
+                            )
+                            feasibility = (
+                                f"{raw_score:.2f}"
+                                if isinstance(raw_score, float)
+                                else str(raw_score) if raw_score is not None
+                                else "Matched via hybrid retrieval"
+                            )
+                            blocker_text = item.get(
+                                "blocker_status",
+                                "Not deep-inspected; verify current status before choosing.",
+                            )
+
+                        match_sections.append(
+                            f"### Match {idx}: {repo}\n"
+                            f"- **Repository:** [{repo}](https://github.com/{repo}){star_suffix}\n"
+                            f"- **Actionable Issue:** [#{num}: {title}]"
+                            f"(https://github.com/{repo}/issues/{num})\n"
+                            f"- **Feasibility / Match Score:** {feasibility}\n"
+                            f"- **Blocker Check:** {blocker_text}"
+                        )
+
+                    matches_markdown = "\n\n".join(match_sections)
                     final_text = (
-                        f"### Top Match Overview\n"
-                        f"- **Repository:** [{repo}](https://github.com/{repo})\n"
-                        f"- **Actionable Issue:** [#{num}: {title}](https://github.com/{repo}/issues/{num})\n"
-                        f"- **Feasibility Score:** {plan.get('feasibility_score', 'N/A')}/10\n"
-                        f"- **Blocker Check:** {blockers}\n\n"
+                        f"{matches_markdown}\n\n"
                         f"### Verified JSON Patch Plan\n"
                         f"```json\n{json.dumps(parsed, indent=2)}\n```"
                     )

@@ -58,7 +58,7 @@ def search_live_issues(
     repo_size: str = "medium",
     exclude_repos: Optional[List[str]] = None,
     max_age_days: Optional[int] = None,
-    top_k: int = 5,
+    top_k: int = 3,
 ) -> str:
     profile_vec = None
     with psycopg.connect(settings.database_url) as conn:
