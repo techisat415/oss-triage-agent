@@ -68,7 +68,12 @@ def search_live_issues(
             row = cur.fetchone()
             if row and row[0] is not None:
                 val = row[0]
-                profile_vec = val.tolist() if hasattr(val, "tolist") else list(val)
+                if hasattr(val, "to_list"):
+                    profile_vec = val.to_list()
+                elif hasattr(val, "tolist"):
+                    profile_vec = val.tolist()
+                else:
+                    profile_vec = list(val)
 
     candidates = hybrid_search(
         query=query,
