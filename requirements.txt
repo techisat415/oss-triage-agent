@@ -1,0 +1,11 @@
+fastapi
+google-genai
+httpx
+numpy
+pgvector
+psycopg
+pydantic
+pydantic-settings
+redis
+sentence-transformers
+uvicorn[standard]
