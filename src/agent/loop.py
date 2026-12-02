@@ -134,6 +134,7 @@ def run_agent_turn(
 
     executed_tools: List[str] = []
     search_calls = 0
+    search_candidates: list[dict] = []
 
     for step in range(10):
         print(f"[Agent] Step {step + 1}...", flush=True)
@@ -183,6 +184,11 @@ def run_agent_turn(
             except Exception as e:
                 result_str = json.dumps({"error": str(e)})
 
+            if fn_name == "search_live_issues":
+                parsed_search = json.loads(result_str)
+                if isinstance(parsed_search, list):
+                    search_candidates = parsed_search
+
             if fn_name == "generate_patch_plan":
                 parsed = json.loads(result_str)
                 if parsed.get("status") == "success" and "patch_plan" in parsed:
@@ -191,12 +197,37 @@ def run_agent_turn(
                     num = plan.get("issue_number", "")
                     title = plan.get("issue_title", "")
                     blockers = ", ".join(plan.get("blocker_warnings") or []) or "No hidden blockers detected."
+                    other_matches = [
+                        candidate for candidate in search_candidates
+                        if not (
+                            candidate.get("repo_full_name") == repo
+                            and candidate.get("issue_number") == num
+                        )
+                    ][:2]
+
+                    other_section = ""
+                    if other_matches:
+                        lines = ["### Other Top Matches"]
+                        for idx, match in enumerate(other_matches, start=2):
+                            match_repo = match.get("repo_full_name", "")
+                            match_number = match.get("issue_number", "")
+                            match_title = match.get("title", "")
+                            match_stars = match.get("repo_stars", "")
+                            lines.append(
+                                f"- **#{idx}:** [{match_repo}](https://github.com/{match_repo}) "
+                                f"(★ {match_stars}) — "
+                                f"[#{match_number}: {match_title}]"
+                                f"(https://github.com/{match_repo}/issues/{match_number})"
+                            )
+                        other_section = "\n".join(lines) + "\n\n"
+
                     final_text = (
                         f"### Top Match Overview\n"
                         f"- **Repository:** [{repo}](https://github.com/{repo})\n"
                         f"- **Actionable Issue:** [#{num}: {title}](https://github.com/{repo}/issues/{num})\n"
                         f"- **Feasibility Score:** {plan.get('feasibility_score', 'N/A')}/10\n"
                         f"- **Blocker Check:** {blockers}\n\n"
+                        f"{other_section}"
                         f"### Verified JSON Patch Plan\n"
                         f"```json\n{json.dumps(parsed, indent=2)}\n```"
                     )
