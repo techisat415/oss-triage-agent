@@ -444,7 +444,20 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ username, message }),
         });
-        const data = await res.json();
+        const responseText = await res.text();
+        let data;
+        try {
+          data = responseText ? JSON.parse(responseText) : {};
+        } catch {
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}: ${responseText || res.statusText}`);
+          }
+          throw new Error(`Invalid JSON response (HTTP ${res.status}).`);
+        }
+        if (!res.ok) {
+          const detail = data.detail || data.error || responseText || res.statusText;
+          throw new Error(`HTTP ${res.status}: ${detail}`);
+        }
         const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
         statusBar.textContent = `Completed in ${elapsed}s`;
 
@@ -495,6 +508,8 @@
 
       text = text.replace(/\[([^\]]+(?:\[[^\]]*\][^\]]*)*)\]\((https?:\/\/[^\s)]+)\)/g,
         '<a href="$2" target="_blank" rel="noopener">$1</a>');
+      text = text.replace(/(<a\b[^>]*>[\s\S]*?<\/a>)|`([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)`/g,
+        (match, link, repo) => link || `<a href="https://github.com/${repo}" target="_blank" rel="noopener"><code>${repo}</code></a>`);
       text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
       text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
 

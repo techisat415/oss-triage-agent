@@ -104,8 +104,10 @@ def search_live_issues(
     results = [
         {
             "repo_full_name": r["repo_full_name"],
+            "repo_url": f"https://github.com/{r['repo_full_name']}",
             "repo_stars": r["stars"],
             "issue_number": r["issue_number"],
+            "issue_url": f"https://github.com/{r['repo_full_name']}/issues/{r['issue_number']}",
             "title": r["title"],
             "labels": r["labels"],
             "comment_count": r["comment_count"],
@@ -188,7 +190,9 @@ def inspect_repo_context(
 
     return json.dumps({
         "repo_full_name": repo_full_name,
+        "repo_url": f"https://github.com/{repo_full_name}",
         "issue_number": issue_number,
+        "issue_url": f"https://github.com/{repo_full_name}/issues/{issue_number}",
         "live_state": issue_json.get("state"),
         "title": issue_json.get("title"),
         "body": (issue_json.get("body") or "")[:2000],
