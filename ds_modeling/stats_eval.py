@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from sklearn.metrics import average_precision_score, roc_auc_score
 
 
 def paired_bootstrap_ci(
@@ -54,6 +55,82 @@ def paired_permutation_test(
         "p_value_two_sided": (exceedances + 1) / (iterations + 1),
         "iterations": iterations,
         "n": int(len(differences)),
+    }
+
+
+def retrieval_score_report(
+    per_query: pd.DataFrame,
+    bootstrap_iterations: int,
+    permutation_iterations: int,
+    seed: int,
+) -> dict[str, object]:
+    methods = ("dense", "bm25", "rrf")
+    required = {
+        f"{method}_{suffix}"
+        for method in methods
+        for suffix in ("score", "hit@5", "hit@10")
+    }
+    missing = required.difference(per_query.columns)
+    if missing:
+        raise ValueError(
+            f"Per-query retrieval data is missing columns: {', '.join(sorted(missing))}"
+        )
+    if per_query.empty:
+        raise ValueError("Per-query retrieval data is empty.")
+
+    scores: dict[str, np.ndarray] = {}
+    hits: dict[str, np.ndarray] = {}
+    method_report: dict[str, dict[str, object]] = {}
+    for method in methods:
+        method_scores = pd.to_numeric(per_query[f"{method}_score"], errors="coerce").to_numpy()
+        hit5 = pd.to_numeric(per_query[f"{method}_hit@5"], errors="coerce").to_numpy()
+        hit10 = pd.to_numeric(per_query[f"{method}_hit@10"], errors="coerce").to_numpy()
+        if not np.isfinite(method_scores).all():
+            raise ValueError(f"{method} retrieval scores contain missing or non-finite values.")
+        if not np.isin(hit5, [0, 1]).all() or not np.isin(hit10, [0, 1]).all():
+            raise ValueError(f"{method} hit@k columns must contain only binary values.")
+        scores[method] = method_scores.astype(float)
+        hits[method] = hit5.astype(int)
+        hit5_rate_ci = paired_bootstrap_ci(
+            hit5, np.zeros_like(hit5), bootstrap_iterations, seed
+        )
+        method_report[method] = {
+            "hit@5_rate": float(hit5.mean()),
+            "hit@5_rate_bootstrap_95_ci": {
+                "lower": hit5_rate_ci["ci_95_lower"],
+                "upper": hit5_rate_ci["ci_95_upper"],
+            },
+            "hit@10_rate": float(hit10.mean()),
+            "hit@5_base_rate": float(hit5.mean()),
+            "score_roc_auc_for_hit@5": (
+                float(roc_auc_score(hit5, method_scores))
+                if len(np.unique(hit5)) > 1
+                else None
+            ),
+            "score_pr_auc_for_hit@5": (
+                float(average_precision_score(hit5, method_scores))
+                if len(np.unique(hit5)) > 1
+                else None
+            ),
+        }
+
+    comparisons: dict[str, dict[str, object]] = {}
+    for comparator in ("dense", "bm25"):
+        comparisons[f"rrf_vs_{comparator}_hit@5"] = {
+            "paired_bootstrap_95_ci": paired_bootstrap_ci(
+                hits["rrf"], hits[comparator], bootstrap_iterations, seed
+            ),
+            "paired_permutation_test": paired_permutation_test(
+                hits["rrf"], hits[comparator], permutation_iterations, seed
+            ),
+        }
+    return {
+        "status": "complete",
+        "source": "src/evals/run_evals.py per-query retrieval output",
+        "n_queries": int(len(per_query)),
+        "target": "hit@5",
+        "per_method": method_report,
+        "paired_comparisons": comparisons,
     }
 
 

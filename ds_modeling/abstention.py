@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import numpy as np
+from scipy.integrate import trapezoid
 from sklearn.linear_model import LogisticRegression
+from sklearn.isotonic import IsotonicRegression
 
 
 def _logit(probabilities: np.ndarray) -> np.ndarray:
@@ -30,48 +32,52 @@ def calibrate_probabilities(
     return calibrator.predict_proba(_logit(probabilities))[:, 1]
 
 
-def select_precision_threshold(
-    probabilities: np.ndarray,
-    targets: np.ndarray,
-    target_precision: float,
-) -> dict[str, float | int | bool]:
-    probabilities = np.asarray(probabilities, dtype=float)
-    targets = np.asarray(targets, dtype=int)
-    if len(probabilities) != len(targets):
-        raise ValueError("Probabilities and targets must have equal lengths.")
-    if not 0 < target_precision <= 1:
-        raise ValueError("target_precision must be in the interval (0, 1].")
-    if len(targets) == 0:
-        return {
-            "threshold": 1.0,
-            "achieved_precision": 0.0,
-            "coverage": 0.0,
-            "selected": 0,
-            "target_met": False,
-        }
+def isotonic_risk_coverage(
+    training_scores: np.ndarray,
+    training_targets: np.ndarray,
+    evaluation_scores: np.ndarray,
+    evaluation_targets: np.ndarray,
+) -> dict[str, object]:
+    training_scores = np.asarray(training_scores, dtype=float)
+    training_targets = np.asarray(training_targets, dtype=int)
+    evaluation_scores = np.asarray(evaluation_scores, dtype=float)
+    evaluation_targets = np.asarray(evaluation_targets, dtype=int)
+    if len(training_scores) != len(training_targets):
+        raise ValueError("Isotonic calibration scores and targets must have equal lengths.")
+    if len(evaluation_scores) != len(evaluation_targets):
+        raise ValueError("Evaluation scores and targets must have equal lengths.")
+    if len(training_scores) < 2 or len(evaluation_scores) == 0:
+        raise ValueError("Isotonic risk-coverage requires at least two calibration and one evaluation rows.")
+    if not np.isfinite(training_scores).all() or not np.isfinite(evaluation_scores).all():
+        raise ValueError("Isotonic calibration scores must be finite.")
+    if not np.isin(training_targets, [0, 1]).all() or not np.isin(
+        evaluation_targets, [0, 1]
+    ).all():
+        raise ValueError("Isotonic calibration targets must be binary.")
 
-    best: tuple[int, float, float] | None = None
-    for threshold in np.unique(probabilities)[::-1]:
-        selected = probabilities >= threshold
-        count = int(selected.sum())
-        precision = float(targets[selected].mean())
-        if precision >= target_precision and (best is None or count > best[0]):
-            best = (count, float(threshold), precision)
-    if best is None:
-        return {
-            "threshold": float(np.nextafter(probabilities.max(), np.inf)),
-            "achieved_precision": 0.0,
-            "coverage": 0.0,
-            "selected": 0,
-            "target_met": False,
-        }
-    count, threshold, precision = best
+    calibrator = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip")
+    calibrator.fit(training_scores, training_targets)
+    calibrated_probabilities = calibrator.predict(evaluation_scores)
+    coverage, risk = risk_coverage_curve(calibrated_probabilities, evaluation_targets)
+    area = float(
+        trapezoid(
+            np.concatenate(([risk[0]], risk)),
+            np.concatenate(([0.0], coverage)),
+        )
+    )
     return {
-        "threshold": threshold,
-        "achieved_precision": precision,
-        "coverage": count / len(targets),
-        "selected": count,
-        "target_met": True,
+        "status": "complete",
+        "calibrator": "isotonic regression",
+        "calibration_n": int(len(training_scores)),
+        "evaluation_n": int(len(evaluation_scores)),
+        "calibration_hit@5_rate": float(training_targets.mean()),
+        "evaluation_hit@5_rate": float(evaluation_targets.mean()),
+        "evaluation_probabilities": calibrated_probabilities.tolist(),
+        "risk_coverage": {
+            "coverage": coverage.tolist(),
+            "risk": risk.tolist(),
+            "area_under_curve": area,
+        },
     }
 
 
@@ -85,7 +91,7 @@ def risk_coverage_curve(
         raise ValueError("Probabilities and targets must have equal lengths.")
     if len(targets) == 0:
         return np.array([]), np.array([])
-    order = np.argsort(-probabilities)
+    order = np.argsort(-probabilities, kind="mergesort")
     errors = 1 - targets[order]
     cumulative = np.cumsum(errors)
     coverage = np.arange(1, len(targets) + 1) / len(targets)

@@ -25,7 +25,10 @@ def tokenize(text: str) -> set[str]:
     return {w.strip(".,:;()[]{}'\"`").lower() for w in text.split() if len(w) > 2}
 
 
-def run_retrieval_ablation(dataset_path: str = "src/evals/replay_dataset.json") -> list[dict]:
+def run_retrieval_ablation(
+    dataset_path: str = "src/evals/replay_dataset.json",
+    per_query_output_path: str | None = None,
+) -> list[dict]:
     samples = json.loads(Path(dataset_path).read_text())
     embedder = get_embedder()
 
@@ -52,8 +55,9 @@ def run_retrieval_ablation(dataset_path: str = "src/evals/replay_dataset.json") 
         "Vector_Only": {"recall@10": [], "ndcg@10": []},
         "Hybrid_RRF_Rerank": {"recall@10": [], "ndcg@10": []},
     }
+    per_query_rows = []
 
-    for s in samples:
+    for query_index, s in enumerate(samples):
         gt_id = s["ground_truth_issue"]["github_id"]
         # Reconstruct contributor query + profile from prior work BEFORE the PR existed
         prior_context = "; ".join(s["contributor_prior_work"][:5])
@@ -78,6 +82,7 @@ def run_retrieval_ablation(dataset_path: str = "src/evals/replay_dataset.json") 
         vec_scores = [(corpus[i]["github_id"], float(sims[i])) for i in range(len(corpus))]
         vec_scores.sort(key=lambda x: x[1], reverse=True)
         vec_ranked = [doc_id for doc_id, _ in vec_scores]
+        dense_score_map = dict(vec_scores)
 
         # 3. Hybrid RRF + Repo/Language Personalization Reranker
         bm25_rank_map = {doc_id: rank + 1 for rank, (doc_id, _) in enumerate(bm25_scores)}
@@ -91,6 +96,10 @@ def run_retrieval_ablation(dataset_path: str = "src/evals/replay_dataset.json") 
             hybrid_scores.append((doc_id, rrf + repo_boost))
         hybrid_scores.sort(key=lambda x: x[1], reverse=True)
         hybrid_ranked = [doc_id for doc_id, _ in hybrid_scores]
+        hybrid_rank_map = {
+            doc_id: rank + 1 for rank, (doc_id, _) in enumerate(hybrid_scores)
+        }
+        hybrid_score_map = dict(hybrid_scores)
 
         for name, ranked_list in [
             ("BM25_Only", bm25_ranked),
@@ -99,6 +108,38 @@ def run_retrieval_ablation(dataset_path: str = "src/evals/replay_dataset.json") 
         ]:
             metrics[name]["recall@10"].append(recall_at_k(ranked_list, gt_id, 10))
             metrics[name]["ndcg@10"].append(ndcg_at_k(ranked_list, gt_id, 10))
+
+        bm25_score_map = dict(bm25_scores)
+        per_query_rows.append({
+            "query_index": query_index,
+            "repo_full_name": s["repo_full_name"],
+            "pr_created_at": s.get("pr_created_at"),
+            "ground_truth_issue_id": gt_id,
+            "dense_score": dense_score_map[gt_id],
+            "dense_rank": vec_rank_map[gt_id],
+            "dense_hit@5": int(vec_rank_map[gt_id] <= 5),
+            "dense_hit@10": int(vec_rank_map[gt_id] <= 10),
+            "bm25_score": bm25_score_map[gt_id],
+            "bm25_rank": bm25_rank_map[gt_id],
+            "bm25_hit@5": int(bm25_rank_map[gt_id] <= 5),
+            "bm25_hit@10": int(bm25_rank_map[gt_id] <= 10),
+            "rrf_score": hybrid_score_map[gt_id],
+            "rrf_rank": hybrid_rank_map[gt_id],
+            "rrf_hit@5": int(hybrid_rank_map[gt_id] <= 5),
+            "rrf_hit@10": int(hybrid_rank_map[gt_id] <= 10),
+        })
+
+    if per_query_output_path is not None:
+        try:
+            import pandas as pd
+        except ImportError as exc:
+            raise RuntimeError(
+                "Writing per-query Parquet output requires pandas and pyarrow."
+            ) from exc
+        output_path = Path(per_query_output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(per_query_rows).to_parquet(output_path, index=False)
+        print(f"Saved per-query retrieval metrics to {output_path}")
 
     print("\n=== Historical Replay Retrieval Benchmark ===")
     print(f"Total replay queries evaluated: {len(samples)}")

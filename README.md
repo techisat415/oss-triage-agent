@@ -119,18 +119,21 @@ pip install -r requirements.txt -r requirements-ds.txt
 python -m ds_modeling.run_all
 ```
 
-Set `DATABASE_URL` to the application database URL before running. Temporal split defaults
-can be adjusted with `DS_TRAIN_END` and `DS_VALIDATION_END`; other thresholds and artifact
-paths are configurable with the `DS_*` environment variables in `ds_modeling/config.py`.
-Generated summaries, cohort slices, and plots are written under `ds_modeling/artifacts/`
-and are gitignored.
+Set `DATABASE_URL` to the application database URL before running. The CLI invokes the
+existing replay evaluator and writes its per-query Dense, lexical/BM25-style, and RRF scores,
+ranks, and hit@5/hit@10 outcomes to `retrieval_per_query.parquet`; paired tests and
+isotonic-calibrated retrieval risk/coverage are computed from those rows. This evaluator
+uses the configured Gemini embedding service. Tabular issue data is split chronologically
+at configurable quantiles (`DS_TRAIN_FRACTION`, `DS_VALIDATION_FRACTION`), and repository
+history smoothing and artifact paths are configurable with `DS_*` variables in
+`ds_modeling/config.py`. Generated summaries, cohort slices, Parquet data, and plots are
+written under `ds_modeling/artifacts/` and are gitignored.
 
 The stored issue schema has no resolution timestamp, so resolution-time survival analysis
 is skipped unless `DS_SURVIVAL_DATA` points to CSV or Parquet containing `duration_days`
 and `event_observed` columns. Optional `text_*`, `metadata_*`, and `profile_*` covariates
-are used for Cox-model modality ablations. The replay JSON also omits merged timestamps
-and per-query retrieval metrics; this module does not infer those values or rerun the
-existing retrieval benchmark.
+are used for Cox-model modality ablations. Retrieval metrics are recorded from the existing
+replay evaluator without changing its ranking calculations.
 
 ## API Endpoints
 

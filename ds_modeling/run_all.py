@@ -14,38 +14,39 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 from sklearn.calibration import calibration_curve
-from sklearn.metrics import accuracy_score, brier_score_loss, precision_score, recall_score, roc_auc_score
+from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 from lightgbm import LGBMClassifier
 
 from ds_modeling.abstention import (
     calibrate_probabilities,
     fit_probability_calibrator,
-    risk_coverage_curve,
-    select_precision_threshold,
+    isotonic_risk_coverage,
 )
 from ds_modeling.config import (
     ARTIFACTS_DIR,
     BOOTSTRAP_ITERATIONS,
-    CUTOFFS,
     DATABASE_URL,
     PERMUTATION_ITERATIONS,
     RANDOM_SEED,
     REPLAY_DATASET_PATH,
+    REPO_HISTORY_SMOOTHING,
     SURVIVAL_DATA_PATH,
-    TARGET_PRECISION,
+    TRAIN_FRACTION,
+    VALIDATION_FRACTION,
 )
 from ds_modeling.features import (
     align_feature_columns,
     build_features,
     load_issue_rows,
+    select_target,
     temporal_split,
 )
 from ds_modeling.stats_eval import (
     cohort_slice_report,
-    paired_bootstrap_ci,
-    paired_permutation_test,
+    retrieval_score_report,
 )
 from ds_modeling.survival_model import fit_survival_models, load_survival_data
+from src.evals.run_evals import run_retrieval_ablation
 
 sns.set_theme(style="whitegrid", context="talk")
 
@@ -65,6 +66,7 @@ def _write_plots(
     slice_report: pd.DataFrame,
     test_targets: np.ndarray | None,
     test_probabilities: np.ndarray | None,
+    retrieval_abstention: dict[str, Any],
     survival_path: Path | None,
     survival_data_path: str | None,
 ) -> None:
@@ -90,27 +92,32 @@ def _write_plots(
         _empty_plot(calibration_path, "Probability calibration", "Test set needs both target classes.")
 
     coverage_path = output_dir / "risk_coverage.png"
-    if test_targets is not None and test_probabilities is not None:
-        coverage, risk = risk_coverage_curve(test_probabilities, test_targets)
-        if len(coverage):
-            figure, axis = plt.subplots(figsize=(7, 6))
-            axis.plot(coverage, risk, linewidth=2)
-            axis.set(xlabel="Coverage", ylabel="Risk (false-positive fraction)")
-            axis.set_title("Selective prediction risk–coverage")
-            figure.tight_layout()
-            figure.savefig(coverage_path, dpi=300, bbox_inches="tight")
-            plt.close(figure)
-        else:
-            _empty_plot(coverage_path, "Selective prediction", "No test observations.")
+    retrieval_curves = retrieval_abstention.get("per_method", {})
+    plotted_curves = 0
+    figure, axis = plt.subplots(figsize=(8, 6))
+    for method, result in retrieval_curves.items():
+        if result.get("status") != "complete":
+            continue
+        curve = result["risk_coverage"]
+        axis.plot(curve["coverage"], curve["risk"], linewidth=2, label=method.upper())
+        plotted_curves += 1
+    if plotted_curves:
+        axis.set(xlabel="Query coverage", ylabel="Miss rate among accepted queries")
+        axis.set_title("Isotonic retrieval-hit risk–coverage")
+        axis.legend()
+        figure.tight_layout()
+        figure.savefig(coverage_path, dpi=300, bbox_inches="tight")
+        plt.close(figure)
     else:
-        _empty_plot(coverage_path, "Selective prediction", "Model evaluation is unavailable.")
+        plt.close(figure)
+        _empty_plot(coverage_path, "Retrieval risk–coverage", "Per-query retrieval calibration unavailable.")
 
     cohort_path = output_dir / "cohort_slices.png"
     repo_slices = slice_report[slice_report.get("cohort_type", pd.Series(dtype=str)) == "repository"]
     if not repo_slices.empty:
         figure, axis = plt.subplots(figsize=(10, max(5, 0.45 * len(repo_slices))))
         sns.barplot(data=repo_slices, x="positive_rate", y="cohort", ax=axis, color="#4472C4")
-        axis.set(xlabel="Linked-PR rate", ylabel="Repository")
+        axis.set(xlabel="Positive target rate", ylabel="Repository")
         axis.set_title("Test-set outcome rate by repository")
         figure.tight_layout()
         figure.savefig(cohort_path, dpi=300, bbox_inches="tight")
@@ -147,17 +154,54 @@ def _plot_survival(path: Path, data_path: str | None) -> None:
 
 
 def _model_metrics(targets: np.ndarray, probabilities: np.ndarray) -> dict[str, float | None]:
-    predictions = (probabilities >= 0.5).astype(int)
     return {
         "roc_auc": (
             float(roc_auc_score(targets, probabilities))
             if len(np.unique(targets)) > 1
             else None
         ),
+        "pr_auc": (
+            float(average_precision_score(targets, probabilities))
+            if len(np.unique(targets)) > 1
+            else None
+        ),
         "brier_score": float(brier_score_loss(targets, probabilities)),
-        "accuracy_at_0_5": float(accuracy_score(targets, predictions)),
-        "precision_at_0_5": float(precision_score(targets, predictions, zero_division=0)),
-        "recall_at_0_5": float(recall_score(targets, predictions, zero_division=0)),
+    }
+
+
+def _retrieval_abstention_report(per_query: pd.DataFrame) -> dict[str, Any]:
+    ordered = per_query.copy()
+    ordered["pr_created_at"] = pd.to_datetime(
+        ordered["pr_created_at"], utc=True, errors="coerce"
+    )
+    if ordered["pr_created_at"].isna().any():
+        raise ValueError("Retrieval per-query rows must have valid pr_created_at timestamps.")
+    ordered = ordered.sort_values(
+        ["pr_created_at", "query_index"], kind="mergesort"
+    ).reset_index(drop=True)
+    if len(ordered) < 3:
+        raise ValueError("Isotonic retrieval abstention requires at least three queries.")
+    boundary_index = min(int(np.ceil(0.70 * len(ordered))) - 1, len(ordered) - 2)
+    calibration_cutoff = ordered.loc[boundary_index, "pr_created_at"]
+    calibration_rows = ordered[ordered["pr_created_at"] <= calibration_cutoff]
+    evaluation_rows = ordered[ordered["pr_created_at"] > calibration_cutoff]
+    if calibration_rows.empty or evaluation_rows.empty:
+        raise ValueError("Chronological retrieval calibration split is empty.")
+
+    per_method: dict[str, Any] = {}
+    for method in ("dense", "bm25", "rrf"):
+        per_method[method] = isotonic_risk_coverage(
+            calibration_rows[f"{method}_score"].to_numpy(dtype=float),
+            calibration_rows[f"{method}_hit@5"].to_numpy(dtype=int),
+            evaluation_rows[f"{method}_score"].to_numpy(dtype=float),
+            evaluation_rows[f"{method}_hit@5"].to_numpy(dtype=int),
+        )
+    return {
+        "status": "complete",
+        "target": "hit@5",
+        "calibration_strategy": "chronological 70/30 holdout by PR creation time",
+        "calibration_cutoff": calibration_cutoff.isoformat(),
+        "per_method": per_method,
     }
 
 
@@ -167,41 +211,71 @@ def run(
     survival_data_path: str | None = SURVIVAL_DATA_PATH,
 ) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
+    per_query_path = output_dir / "retrieval_per_query.parquet"
+    run_retrieval_ablation(
+        str(REPLAY_DATASET_PATH),
+        per_query_output_path=str(per_query_path),
+    )
+    per_query = pd.read_parquet(per_query_path).sort_values(
+        "query_index", kind="mergesort"
+    ).reset_index(drop=True)
+    retrieval_statistics = retrieval_score_report(
+        per_query,
+        BOOTSTRAP_ITERATIONS,
+        PERMUTATION_ITERATIONS,
+        RANDOM_SEED,
+    )
+    retrieval_abstention = _retrieval_abstention_report(per_query)
+
     issues = load_issue_rows(database_url)
-    replay_samples = json.loads(REPLAY_DATASET_PATH.read_text()) if REPLAY_DATASET_PATH.is_file() else []
-    dataset = build_features(issues)
-    splits = temporal_split(dataset, CUTOFFS.train_end, CUTOFFS.validation_end)
+    target_selection = select_target(issues)
+    selected_target = str(target_selection["selected_target"])
+    dataset = build_features(
+        issues,
+        target_column=selected_target,
+        repo_history_smoothing=REPO_HISTORY_SMOOTHING,
+    )
+    splits = temporal_split(dataset, TRAIN_FRACTION, VALIDATION_FRACTION)
     train_x, validation_x, test_x = align_feature_columns(
         splits.train.features, splits.validation.features, splits.test.features
     )
+    positive_count = int(dataset.target.sum())
     counts = {
         "all": int(len(dataset.target)),
         "train": int(len(splits.train.target)),
         "validation": int(len(splits.validation.target)),
         "test": int(len(splits.test.target)),
-        "replay_samples_loaded": int(len(replay_samples)),
+        "positive": positive_count,
+        "negative": int(len(dataset.target) - positive_count),
+        "positive_rate": float(dataset.target.mean()),
+        "retrieval_queries": int(len(per_query)),
     }
 
     summary: dict[str, Any] = {
         "data": {
             "source": "PostgreSQL issues table (db/init.sql)",
-            "target": "has_linked_pr",
-            "target_description": (
-                "Current linked-PR indicator; this is not a resolution-time or causal target."
-            ),
-            "temporal_cutoffs": splits.cutoffs,
+            "target": selected_target,
+            "target_selection": target_selection,
+            "temporal_split": {
+                "strategy": "chronological quantiles",
+                "train_fraction_requested": TRAIN_FRACTION,
+                "validation_fraction_requested": VALIDATION_FRACTION,
+                "test_fraction_requested": 1.0 - TRAIN_FRACTION - VALIDATION_FRACTION,
+                "cutoffs": splits.cutoffs,
+            },
             "counts": counts,
             "feature_columns": list(train_x.columns),
             "limitations": [
                 "Issue rows are current snapshots; the schema has no closed_at or resolved_at timestamp.",
-                "The replay dataset contains PR/issue creation timestamps but no PR mergedAt field "
-                "or saved per-query retrieval metrics.",
-                "This module does not rerun or alter the retrieval benchmark.",
+                "Repository historical PR rates use linked-PR labels for strictly earlier issue "
+                "creation timestamps; the schema has no time when those labels became known.",
+                "Retrieval metrics are generated by the existing replay evaluator; its BM25 channel "
+                "is the evaluator's lexical-overlap score, not a new retrieval implementation.",
             ],
         },
         "classification": {"status": "unavailable"},
-        "statistics": {"status": "unavailable"},
-        "abstention": {"status": "unavailable"},
+        "statistics": retrieval_statistics,
+        "abstention": retrieval_abstention,
         "survival": {"status": "unavailable"},
     }
     val_targets = np.asarray(splits.validation.target, dtype=int)
@@ -221,11 +295,17 @@ def run(
             "Temporal validation and test splits must both contain observations."
         )
     else:
+        train_positive = int(splits.train.target.sum())
+        train_negative = int(len(splits.train.target) - train_positive)
+        scale_pos_weight = (
+            train_negative / train_positive if train_positive > 0 else 1.0
+        )
         model = LGBMClassifier(
             n_estimators=200,
             learning_rate=0.05,
             num_leaves=15,
             random_state=RANDOM_SEED,
+            scale_pos_weight=scale_pos_weight,
             verbosity=-1,
         )
         model.fit(train_x, splits.train.target)
@@ -239,6 +319,12 @@ def run(
         summary["classification"] = {
             "status": "complete",
             "model": "LightGBM binary classifier",
+            "target": selected_target,
+            "training_class_balance": {
+                "positive": train_positive,
+                "negative": train_negative,
+                "scale_pos_weight": scale_pos_weight,
+            },
             "test_metrics": _model_metrics(test_targets, test_probabilities),
             "calibration": {
                 "method": "sigmoid (Platt scaling)",
@@ -246,47 +332,11 @@ def run(
                 "reason": calibration_reason,
             },
         }
-        threshold_policy = select_precision_threshold(
-            val_probabilities, val_targets, TARGET_PRECISION
-        )
-        accepted = test_probabilities >= threshold_policy["threshold"]
-        selective_predictions = [
-            1 if is_accepted else None for is_accepted in accepted
-        ]
-        summary["abstention"] = {
-            "status": "complete",
-            "target_precision": TARGET_PRECISION,
-            "validation_policy": threshold_policy,
-            "test": {
-                "coverage": float(accepted.mean()),
-                "selected": int(accepted.sum()),
-                "precision": (
-                    float(test_targets[accepted].mean()) if accepted.any() else None
-                ),
-                "risk": (
-                    float(1 - test_targets[accepted].mean()) if accepted.any() else None
-                ),
-                "predictions": selective_predictions,
-            },
-        }
         test_predictions = (test_probabilities >= 0.5).astype(int)
         slice_report = cohort_slice_report(
             splits.test.metadata, splits.test.target, test_predictions
         )
-        model_correct = (test_predictions == test_targets).astype(float)
-        majority_class = int(splits.train.target.mean() >= 0.5)
-        baseline_correct = (test_targets == majority_class).astype(float)
-        summary["statistics"] = {
-            "status": "complete",
-            "comparison": "LightGBM accuracy versus training-majority baseline",
-            "paired_bootstrap_95_ci": paired_bootstrap_ci(
-                model_correct, baseline_correct, BOOTSTRAP_ITERATIONS, RANDOM_SEED
-            ),
-            "paired_permutation_test": paired_permutation_test(
-                model_correct, baseline_correct, PERMUTATION_ITERATIONS, RANDOM_SEED
-            ),
-            "cohort_slice_rows": int(len(slice_report)),
-        }
+        summary["classification"]["cohort_slice_rows"] = int(len(slice_report))
 
     if survival_data_path:
         survival_rows = load_survival_data(survival_data_path)
@@ -309,6 +359,7 @@ def run(
         slice_report,
         test_targets if len(test_targets) else None,
         test_probabilities,
+        retrieval_abstention,
         survival_plot_path,
         survival_data_path,
     )
