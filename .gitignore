@@ -4,3 +4,5 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .coverage
+ds_modeling/artifacts/*
+!ds_modeling/artifacts/.gitkeep

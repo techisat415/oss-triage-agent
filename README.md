@@ -108,6 +108,30 @@ docker run -p 8000:8000 --env-file .env oss-triage-agent
 3. **Run Triage:** Enter a query (e.g., *"Suggest the top 3 actionable issues matching my profile and generate a verified patch plan for the best one"*) and click **Run Triage**.
 4. **Inspect Trace & Patch Plan:** Expand **Agent Tool Trace** to view each tool call, review the matched issues and blocker checks, and click **Copy Patch JSON** to export the structured implementation plan.
 
+### Offline data science analysis
+
+The optional `ds_modeling/` module reads the existing PostgreSQL `issues` table and the
+offline replay JSON without changing ingestion, service dependencies, or the retrieval
+benchmark. Install the separate analysis dependencies and run it from the repository root:
+
+```bash
+pip install -r requirements.txt -r requirements-ds.txt
+python -m ds_modeling.run_all
+```
+
+Set `DATABASE_URL` to the application database URL before running. Temporal split defaults
+can be adjusted with `DS_TRAIN_END` and `DS_VALIDATION_END`; other thresholds and artifact
+paths are configurable with the `DS_*` environment variables in `ds_modeling/config.py`.
+Generated summaries, cohort slices, and plots are written under `ds_modeling/artifacts/`
+and are gitignored.
+
+The stored issue schema has no resolution timestamp, so resolution-time survival analysis
+is skipped unless `DS_SURVIVAL_DATA` points to CSV or Parquet containing `duration_days`
+and `event_observed` columns. Optional `text_*`, `metadata_*`, and `profile_*` covariates
+are used for Cox-model modality ablations. The replay JSON also omits merged timestamps
+and per-query retrieval metrics; this module does not infer those values or rerun the
+existing retrieval benchmark.
+
 ## API Endpoints
 
 | Method | Endpoint | Description |
