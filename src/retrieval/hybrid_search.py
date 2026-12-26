@@ -32,7 +32,7 @@ class GeminiEmbedder:
         self,
         texts: str | list[str],
         batch_size: int = 32,
-        normalize_embeddings: bool = True,
+        normalize_embeddings: bool = True, task_type: str = "RETRIEVAL_DOCUMENT",
     ) -> np.ndarray:
         single = isinstance(texts, str)
         items = [texts] if single else list(texts)
@@ -45,7 +45,7 @@ class GeminiEmbedder:
             resp = self.client.models.embed_content(
                 model=self.model,
                 contents=chunk,
-                config=types.EmbedContentConfig(output_dimensionality=self.dims),
+                config=types.EmbedContentConfig(output_dimensionality=self.dims,task_type=task_type),
             )
             for embedding in resp.embeddings:
                 vec = np.array(embedding.values, dtype=np.float32)
@@ -66,120 +66,78 @@ def get_embedder() -> GeminiEmbedder:
     return _embedder
 
 
-def hybrid_search(
-    query: str,
-    profile_vec: list[float] | None = None,
-    language: str | None = None,
-    repo_full_name: str | None = None,
-    repo_size: str = "medium",
-    exclude_repos: list[str] | None = None,
-    max_age_days: int | None = None,
-    limit: int = 50,
-) -> list[dict]:
-    query_hash = hashlib.sha256(query.encode("utf-8")).hexdigest()
-    cache_key = f"emb_cache:{query_hash}"
-    cached_vec = redis_client.get(cache_key)
-    if cached_vec is not None:
-        query_vec = json.loads(cached_vec)
-    else:
-        embedder = get_embedder()
-        query_vec = embedder.encode(
-            f"Represent this sentence for searching relevant passages: {query}",
-            normalize_embeddings=True,
-        ).tolist()
-        redis_client.setex(cache_key, 86400, json.dumps(query_vec))
-    ref_vec = profile_vec if profile_vec is not None else query_vec
+import re
+from functools import lru_cache
+from psycopg.rows import dict_row
 
-    filters = ["i.state = 'OPEN'", "i.has_linked_pr = FALSE"]
-    params: dict = {
-        "query_vec": query_vec,
-        "ref_vec": ref_vec,
-        "query_text": query,
-        "limit": limit,
-    }
+def tokens(text):
+    return re.findall(r"[\w]+(?:[.+#/-]+[\w]+)*[+#]*",text.lower())
 
-    if repo_full_name:
-        filters.append("LOWER(i.repo_full_name) = LOWER(%(repo_full_name)s)")
-        params["repo_full_name"] = repo_full_name
-    else:
-        if language:
-            filters.append("LOWER(r.primary_language) = LOWER(%(language)s)")
-            params["language"] = language
+@lru_cache(256)
+def embed_query(text):
+    return get_embedder().encode(text,task_type="RETRIEVAL_QUERY").tolist()
 
-        if repo_size in SIZE_BOUNDS:
-            min_stars, max_stars = SIZE_BOUNDS[repo_size]
-            if min_stars is not None:
-                filters.append("r.stars >= %(min_stars)s")
-                params["min_stars"] = min_stars
-            if max_stars is not None:
-                filters.append("r.stars <= %(max_stars)s")
-                params["max_stars"] = max_stars
+def fuse(channels,weights=None,k=60):
+    scores={}
+    for name,rows in channels.items():
+        for rank,(key,value) in enumerate(rows,1):
+            d=scores.setdefault(key,{"rrf_score":0.,"channels":{}})
+            d["channels"][name]=dict(rank=rank,score=float(value))
+            d["rrf_score"]+=(weights or {}).get(name,1)/(k+rank)
+    return sorted(scores.items(),key=lambda x:-x[1]["rrf_score"])
 
+def hybrid_search(query,profile_vec=None,language=None,repo_full_name=None,repo_size="medium",
+ exclude_repos=None,max_age_days=None,limit=50,*,dense_limit=100,lexical_limit=100,
+ weights=None,k=60,threshold=.45,baseline=False,conn=None,query_vec=None,diagnostics=None):
+    try:
+        vec=query_vec if query_vec is not None else embed_query(query)
+    except Exception:
+        vec=None
+        if diagnostics is not None: diagnostics["dense_unavailable"]=True
+    lo,hi=SIZE_BOUNDS[repo_size]
+    args=dict(q=query,terms=list(set(tokens(query)))[:64],vec=vec,ref=profile_vec if profile_vec is not None else vec,
+       dl=dense_limit,ll=lexical_limit,min=threshold)
+    filters=["i.state='OPEN'","cardinality(i.assignees)=0"]
+    for key,value,expr in [
+        ("lo",lo,"r.stars>=%(lo)s"),("hi",hi,"r.stars<=%(hi)s"),
+        ("repo",repo_full_name,"lower(i.repo_full_name)=lower(%(repo)s)"),
+        ("lang",language,"lower(r.primary_language)=lower(%(lang)s)"),
+        ("age",max_age_days,"i.created_at>=now()-%(age)s*interval '1 day'")]:
+        if value is not None:
+            args[key]=value
+            filters.append(expr)
     if exclude_repos:
-        filters.append("NOT (LOWER(i.repo_full_name) = ANY(%(exclude_repos)s))")
-        params["exclude_repos"] = [r.lower() for r in exclude_repos]
-
-    if max_age_days is not None:
-        filters.append("i.created_at >= NOW() - (%(max_age_days)s || ' days')::interval")
-        params["max_age_days"] = max_age_days
-
-    where_clause = " AND ".join(filters)
-
-    sql = f"""
-    WITH dense_candidates AS (
-        SELECT
-            i.id,
-            ROW_NUMBER() OVER (ORDER BY i.embedding <=> %(query_vec)s::vector) AS dense_rank
-        FROM issues i
-        JOIN repositories r ON i.repo_full_name = r.full_name
-        WHERE {where_clause}
-        ORDER BY i.embedding <=> %(query_vec)s::vector
-        LIMIT 100
-    ),
-    lexical_candidates AS (
-        SELECT
-            i.id,
-            ROW_NUMBER() OVER (
-                ORDER BY ts_rank_cd(i.search_tsv, plainto_tsquery('english', %(query_text)s)) DESC
-            ) AS lexical_rank
-        FROM issues i
-        JOIN repositories r ON i.repo_full_name = r.full_name
-        WHERE {where_clause}
-          AND i.search_tsv @@ plainto_tsquery('english', %(query_text)s)
-        LIMIT 100
-    ),
-    rrf_scores AS (
-        SELECT
-            COALESCE(d.id, l.id) AS issue_id,
-            COALESCE(1.0 / (60 + d.dense_rank), 0.0) +
-            COALESCE(1.0 / (60 + l.lexical_rank), 0.0) AS rrf_score
-        FROM dense_candidates d
-        FULL OUTER JOIN lexical_candidates l ON d.id = l.id
-    )
-    SELECT
-        i.id,
-        i.repo_full_name,
-        i.issue_number,
-        i.title,
-        i.body,
-        i.labels,
-        i.comment_count,
-        i.maintainer_replied,
-        i.created_at,
-        r.primary_language,
-        r.stars,
-        rrf.rrf_score,
-        (1.0 - (i.embedding <=> %(ref_vec)s::vector)) AS profile_similarity
-    FROM rrf_scores rrf
-    JOIN issues i ON rrf.issue_id = i.id
-    JOIN repositories r ON i.repo_full_name = r.full_name
-    ORDER BY rrf.rrf_score DESC
-    LIMIT %(limit)s;
-    """
-
-    with psycopg.connect(settings.database_url) as conn:
-        register_vector(conn)
-        with conn.cursor() as cur:
-            cur.execute(sql, params)
-            cols = [desc.name for desc in cur.description]
-            return [dict(zip(cols, row)) for row in cur.fetchall()]
+        args["skip"]=[x.lower() for x in exclude_repos]
+        filters.append("NOT lower(i.repo_full_name)=ANY(%(skip)s)")
+    source=" FROM issues i JOIN repositories r ON r.full_name=i.repo_full_name WHERE "+" AND ".join(filters)
+    # Exact filtered scan prevents ANN post-filter starvation.
+    dense=f"""WITH eligible AS MATERIALIZED (SELECT i.id,i.embedding {source}
+      AND i.embedding IS NOT NULL)
+      SELECT id,1-(embedding <=> %(vec)s::vector) score FROM eligible
+      WHERE 1-(embedding <=> %(vec)s::vector)>=%(min)s ORDER BY score DESC,id LIMIT %(dl)s"""
+    lexical=f"""WITH stats AS (SELECT count(*) n,greatest(avg(doc_len),1) av FROM issues),
+      hits AS (SELECT id,doc_len,t,(terms->>t)::float tf,count(*) OVER(PARTITION BY t) df
+      FROM issues CROSS JOIN unnest(%(terms)s::text[]) t
+      WHERE terms ?| %(terms)s::text[] AND terms ? t),
+      scores AS (SELECT id,sum(ln(1+(n-df+0.5)/(df+0.5))*tf*2.2/(tf+1.2*(0.25+0.75*doc_len/av))) score
+      FROM hits CROSS JOIN stats GROUP BY id)
+      SELECT i.id,s.score {source.replace(' WHERE ',' JOIN scores s ON s.id=i.id WHERE ')}
+      ORDER BY s.score DESC,i.id LIMIT %(ll)s"""
+    if baseline:
+        lexical=f"""SELECT i.id,ts_rank_cd(i.search_tsv,plainto_tsquery('english',%(q)s)) score {source}
+        AND i.search_tsv @@ plainto_tsquery('english',%(q)s) ORDER BY score DESC,i.id LIMIT %(ll)s"""
+    from contextlib import nullcontext
+    with (nullcontext(conn) if conn else psycopg.connect(settings.database_url)) as c:
+        channels={"dense":c.execute(dense,args).fetchall() if vec is not None else [],
+          "fts" if baseline else "bm25":c.execute(lexical,args).fetchall()}
+        ranked=fuse(channels,weights,k)
+        if diagnostics is not None:
+            diagnostics.update(counts={name:len(v) for name,v in channels.items()},rrf=len(ranked),
+              scores={name:[float(s) for _,s in rows] for name,rows in channels.items()})
+        args["ids"]=[i for i,_ in ranked[:limit]]
+        with c.cursor(row_factory=dict_row) as cur:
+            rows=cur.execute("""SELECT i.id,i.github_id,i.repo_full_name,i.issue_number,i.title,i.body,i.labels,
+            i.comment_count,i.maintainer_replied,i.created_at,i.updated_at,r.primary_language,r.stars,
+            coalesce(1-(i.embedding <=> %(ref)s::vector),0) profile_similarity"""+source+" AND i.id=ANY(%(ids)s)",args)
+            found={row["id"]:row for row in rows}
+            return [dict(found[i],**s) for i,s in ranked[:limit] if i in found]

@@ -53,3 +53,21 @@ ALTER TABLE issues ADD COLUMN IF NOT EXISTS assignees text[] DEFAULT '{}',
  setweight(to_tsvector('english', coalesce(title,'')), 'A') ||
  setweight(to_tsvector('english', coalesce(body,'')), 'B')) STORED;
 CREATE INDEX IF NOT EXISTS idx_v2_search_tsv ON issues USING gin(search_tsv);
+
+ALTER TABLE issues ADD COLUMN IF NOT EXISTS terms jsonb,
+ ADD COLUMN IF NOT EXISTS doc_len integer;
+CREATE OR REPLACE FUNCTION issue_terms() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE doc text;
+BEGIN
+ doc := repeat(new.title || ' ',3) || array_to_string(new.labels,' ') || ' ' ||
+        new.repo_full_name || ' ' || coalesce(new.body,'');
+ SELECT coalesce(jsonb_object_agg(term,tf),'{}'),coalesce(sum(tf),0)
+ INTO new.terms,new.doc_len FROM (
+ SELECT lower(m[1]) term,count(*) tf FROM regexp_matches(doc,'([[:alnum:]_]+([.+#/-]+[[:alnum:]_]+)*[+#]*)','g') m
+ GROUP BY 1) t;
+ RETURN new;
+END $$;
+CREATE OR REPLACE TRIGGER lexical BEFORE INSERT OR UPDATE OF title,labels,body,repo_full_name ON issues
+ FOR EACH ROW EXECUTE FUNCTION issue_terms();
+UPDATE issues SET title=title WHERE terms IS NULL;
+CREATE INDEX IF NOT EXISTS issue_terms_gin ON issues USING gin(terms);

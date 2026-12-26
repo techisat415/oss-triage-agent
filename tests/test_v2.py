@@ -44,3 +44,17 @@ class Discovery(unittest.TestCase):
         with patch.object(api,"request",side_effect=TimeoutError):
             self.assertFalse(discover(api,p,0))
             self.assertTrue(api.errors)
+
+class Retrieval(Database):
+    def test_search(self):
+        from src.retrieval.hybrid_search import hybrid_search,fuse
+        n=node()
+        n["body"]="C++ C# useEffect src/main.py v1.2"
+        index_nodes(self.c,[n])
+        def search(q,**kw):
+            return hybrid_search(q,query_vec=[1.]*768,conn=self.c,**kw)
+        for term in n["body"].split()+["HTTP_429"]:
+            self.assertIn("bm25",search(term,repo_size="any")[0]["channels"])
+        self.assertFalse(search("asyncio"))
+        self.assertIn("fts",search("asyncio",repo_size="small",baseline=True)[0]["channels"])
+        self.assertEqual(fuse({"a":[(1,3)],"b":[(2,4)]})[1][1]["rrf_score"],1/61)
