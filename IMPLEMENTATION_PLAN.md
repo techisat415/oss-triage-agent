@@ -1,0 +1,18 @@
+# V2 implementation plan
+
+The original chat loop trusts model tool ordering, searches only stored issues and generates a plan automatically. Sync reads open issues only. SQL uses fts_doc instead of search_tsv. The UI drops Any. The asyncio / any baseline failed at configured database DNS resolution. Use a disposable pgvector database and deterministic fixtures.
+
+|Phase|Files and design|Acceptance|
+|---|---|---|
+|1|db, sync_worker, schemas, UI, hybrid_search|Additive migration, incremental all-state cursor, stable embedding inputs and explicit sizes|
+|2|ingestion/live, sync_worker|Bounded typed GitHub searches and shared node indexing outside seed list|
+|3|retrieval, db|Incremental technical postings, corpus BM25 and cosine RRF with common filters|
+|4|profile_ingestor, skills|Cache evidence-specific vectors and select by intent|
+|5|reranker, verification|Interpretable features and fresh fail-closed GitHub checks|
+|6|retrieval/code|Lazy pinned map, parser spans, test and dependency expansion with hybrid scores|
+|7|agent schemas and planning|Validate source slices and targets independently, retry once then abstain|
+|8|loop, tools, API, static, docs|Concurrent discovery, same-request ranking, verified choices and separate planning endpoint|
+
+## Execution log
+
+1. Applied init and migration together in a rollback fixture. Three tests passed including closure and assignment without re-embedding.

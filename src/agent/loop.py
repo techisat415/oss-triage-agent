@@ -117,6 +117,7 @@ def run_agent_turn(
     username: str,
     user_message: str,
     reset_history: bool = False,
+    repo_size: str = "medium",
 ) -> Tuple[str, List[str]]:
     session_key = f"chat_history:{username}"
     if reset_history:
@@ -166,6 +167,7 @@ def run_agent_turn(
         for fc in fn_calls:
             fn_name = fc.name
             fn_args = dict(fc.args or {})
+            if fn_name == "search_live_issues": fn_args["repo_size"] = repo_size
             if fn_name == "search_live_issues":
                 search_calls += 1
                 if search_calls > 2:

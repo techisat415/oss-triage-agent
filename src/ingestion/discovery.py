@@ -24,7 +24,7 @@ query DiscoverActiveRepos($searchQuery: String!, $first: Int!) {
 """
 
 REPO_SIZE_TIERS = {
-    "small": (100, 1500),
+    "small": (0, 1499),
     "medium": (1500, 15000),
     "large": (15001, None),
 }
@@ -46,7 +46,7 @@ def discover_and_register_repos(
         for lang in target_langs:
             for tier in target_tiers:
                 min_s, max_s = REPO_SIZE_TIERS[tier]
-                star_filter = f"stars:{min_s}..{max_s}" if max_s else f"stars:>{min_s}"
+                star_filter = f"stars:{min_s}..{max_s}" if max_s else f"stars:>={min_s}"
                 q = f"language:{lang} {star_filter} pushed:>{since_date} is:public archived:false sort:updated-desc"
 
                 resp = client.post(

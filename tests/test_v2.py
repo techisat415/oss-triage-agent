@@ -1,0 +1,33 @@
+import os, unittest
+from pathlib import Path
+from unittest.mock import patch
+import numpy as np
+import psycopg
+from src.ingestion.sync_worker import index_nodes
+from src.agent.schemas import ChatRequest
+
+def node():
+    return dict(id="unique",repository=dict(nameWithOwner="outside/new",primaryLanguage={"name":"Python"},stargazerCount=42,isPrivate=False,isArchived=False),
+      title="asyncio HTTP_429",body="src/main.py",number=7,labels=dict(nodes=[]),assignees=dict(nodes=[]),
+      comments=dict(nodes=[],totalCount=0),timelineItems=dict(nodes=[]),state="OPEN",createdAt="2025-01-01",updatedAt="2025-01-02")
+
+@unittest.skipUnless(os.getenv("TRIAGE_TEST_DB"),"requires disposable database")
+class Database(unittest.TestCase):
+    def setUp(self):
+        self.c=psycopg.connect(os.environ["DATABASE_URL"])
+        self.addCleanup(self.c.close)
+        self.c.execute("CREATE SCHEMA fixture; SET search_path=fixture, public")
+        for f in ["init","v2"]:
+            self.c.execute(Path("db/"+f+".sql").read_text())
+        self.embed=patch("src.ingestion.sync_worker.get_embedder").start()
+        self.addCleanup(patch.stopall)
+        self.embed.return_value.encode.return_value=np.ones((1,768))
+
+    def test_sync(self):
+        n=node()
+        index_nodes(self.c,[n,n])
+        n.update(state="CLOSED",assignees={"nodes":[{"login":"dev"}]})
+        index_nodes(self.c,[n])
+        self.assertEqual(self.c.execute("select state,assignees from issues").fetchall(),[("CLOSED",["dev"])])
+        self.embed.return_value.encode.assert_called_once()
+        self.assertEqual(ChatRequest(message="test",repo_size="any").repo_size,"any")

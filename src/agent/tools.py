@@ -86,19 +86,6 @@ def search_live_issues(
         limit=50,
     )
 
-    # Graceful fallback to 'any' size if 'medium' has 0 indexed matches for a niche query
-    if not candidates and not repo_full_name and repo_size == "medium":
-        candidates = hybrid_search(
-            query=query,
-            profile_vec=profile_vec,
-            language=language,
-            repo_full_name=None,
-            repo_size="any",
-            exclude_repos=exclude_repos,
-            max_age_days=max_age_days,
-            limit=50,
-        )
-
     ranked = rerank_candidates(candidates, top_k=top_k, max_per_repo=1)
 
     if not ranked and repo_full_name:

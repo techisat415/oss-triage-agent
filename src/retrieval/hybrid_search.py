@@ -13,7 +13,7 @@ _embedder: GeminiEmbedder | None = None
 redis_client = redis.from_url(settings.redis_url, decode_responses=True)
 
 SIZE_BOUNDS = {
-    "small": (100, 1500),
+    "small": (0, 1499),
     "medium": (1500, 15000),
     "large": (15001, None),
     "any": (None, None),
@@ -140,12 +140,12 @@ def hybrid_search(
         SELECT
             i.id,
             ROW_NUMBER() OVER (
-                ORDER BY ts_rank_cd(i.fts_doc, plainto_tsquery('english', %(query_text)s)) DESC
+                ORDER BY ts_rank_cd(i.search_tsv, plainto_tsquery('english', %(query_text)s)) DESC
             ) AS lexical_rank
         FROM issues i
         JOIN repositories r ON i.repo_full_name = r.full_name
         WHERE {where_clause}
-          AND i.fts_doc @@ plainto_tsquery('english', %(query_text)s)
+          AND i.search_tsv @@ plainto_tsquery('english', %(query_text)s)
         LIMIT 100
     ),
     rrf_scores AS (

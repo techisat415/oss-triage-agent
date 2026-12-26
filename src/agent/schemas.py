@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import List, Optional
+from typing import Literal, List, Optional
 from pydantic import BaseModel, Field
 
 class TargetFile(BaseModel):
@@ -20,6 +20,7 @@ class PatchPlan(BaseModel):
     verification_command: str = Field(description="Exact test command (e.g. 'go test ./scrape/...') to verify the patch")
 
 class ChatRequest(BaseModel):
+    repo_size: Literal["small","medium","large","any"] = "medium"
     username: str = Field(default="default_dev")
     message: str
     reset_history: bool = False
