@@ -1,625 +1,1086 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OSS Triage Agent</title>
-  <style>
-    :root {
-      --bg: #0d1117;
-      --surface: #161b22;
-      --surface-2: #1f242c;
-      --border: #30363d;
-      --text: #e6edf3;
-      --muted: #8b949e;
-      --accent: #58a6ff;
-      --accent-soft: rgba(88, 166, 255, 0.12);
-      --green: #3fb950;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--sans);
-      font-size: 14px;
-      line-height: 1.5;
-    }
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 12px 20px;
-      border-bottom: 1px solid var(--border);
-      background: var(--surface);
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 600;
-      font-size: 15px;
-    }
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--green);
-    }
-    .header-actions {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-    input, select, textarea {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      color: var(--text);
-      border-radius: 6px;
-      padding: 7px 10px;
-      font-family: inherit;
-      font-size: 13px;
-      outline: none;
-    }
-    input:focus, textarea:focus { border-color: var(--accent); }
-    button {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      color: var(--text);
-      border-radius: 6px;
-      padding: 7px 12px;
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-    }
-    button:hover:not(:disabled) { border-color: var(--muted); }
-    button.primary {
-      background: var(--accent);
-      color: #0d1117;
-      border-color: var(--accent);
-      font-weight: 600;
-    }
-    button.primary:hover:not(:disabled) { opacity: 0.92; }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-
-    .layout {
-      display: grid;
-      grid-template-columns: 280px 1fr;
-      min-height: calc(100vh - 53px);
-    }
-    aside {
-      border-right: 1px solid var(--border);
-      background: var(--surface);
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-    }
-    .section-label {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
-      font-weight: 600;
-      margin-bottom: 6px;
-    }
-    .pill-group {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 4px;
-    }
-    .pill {
-      text-align: center;
-      padding: 5px 4px;
-      font-size: 12px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 5px;
-      cursor: pointer;
-      color: var(--muted);
-    }
-    .pill.active {
-      background: var(--accent-soft);
-      border-color: var(--accent);
-      color: var(--accent);
-      font-weight: 600;
-    }
-    .tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .tag {
-      font-family: var(--mono);
-      font-size: 11px;
-      padding: 2px 7px;
-      border-radius: 4px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      color: var(--text);
-    }
-    .muted-note {
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 6px;
-    }
-
-    main {
-      padding: 20px 28px;
-      max-width: 960px;
-      width: 100%;
-    }
-    .composer {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
-    }
-    .composer textarea {
-      width: 100%;
-      border: none;
-      background: transparent;
-      resize: vertical;
-      min-height: 68px;
-      padding: 0;
-      font-size: 14px;
-    }
-    .composer-footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px solid var(--border);
-    }
-    .presets {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    .preset-btn {
-      font-size: 12px;
-      padding: 4px 8px;
-      color: var(--muted);
-      background: var(--bg);
-    }
-
-    .status-bar {
-      margin-top: 14px;
-      font-family: var(--mono);
-      font-size: 12px;
-      color: var(--muted);
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .trace-box {
-      margin-top: 14px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 10px 12px;
-      font-family: var(--mono);
-      font-size: 12px;
-    }
-    .trace-box summary {
-      cursor: pointer;
-      color: var(--muted);
-      user-select: none;
-    }
-    .trace-item {
-      margin-top: 6px;
-      padding: 6px 8px;
-      background: var(--bg);
-      border-radius: 4px;
-      color: #a5d6ff;
-      overflow-x: auto;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-
-    .output-card {
-      margin-top: 16px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 20px;
-    }
-    .output-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 12px;
-      padding-bottom: 10px;
-      border-bottom: 1px solid var(--border);
-    }
-    .markdown-body h3 { margin: 18px 0 8px; font-size: 15px; color: var(--text); }
-    .markdown-body p { margin: 8px 0; }
-    .markdown-body ul {
-      padding-left: 18px;
-      margin: 8px 0 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .markdown-body li { line-height: 1.55; }
-    .markdown-body code {
-      font-family: var(--mono);
-      font-size: 12px;
-      background: var(--bg);
-      padding: 2px 5px;
-      border-radius: 4px;
-    }
-    .markdown-body pre {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 12px;
-      overflow-x: auto;
-      font-family: var(--mono);
-      font-size: 12px;
-      line-height: 1.45;
-    }
-    .markdown-body a { color: var(--accent); text-decoration: none; }
-    .markdown-body a:hover { text-decoration: underline; }
-    @media (max-width: 760px) {
-      .layout { grid-template-columns: 1fr; }
-      aside { border-right: none; border-bottom: 1px solid var(--border); }
-    }
-  </style>
-</head>
-<body>
-  <header>
-    <div class="brand">
-      <span class="dot"></span>
-      <span>OSS Triage Agent</span>
-    </div>
-    <div class="header-actions">
-      <input id="ghUser" type="text" placeholder="GitHub username" style="width: 155px;" />
-      <button id="onboardBtn" onclick="onboardProfile()">Sync GitHub Profile</button>
-    </div>
-  </header>
-
-  <div class="layout">
-    <aside>
-      <div>
-        <div class="section-label">Developer Profile</div>
-        <div id="skillsList" class="tags">
-          <span class="muted-note">Click "Sync GitHub Profile" to load skills.</span>
-        </div>
-        <div id="profileNote" class="muted-note"></div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OSS Triage · Discover issues</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #101113;
+        --panel: #16171b;
+        --raised: #202126;
+        --line: #303137;
+        --text: #f1f1f4;
+        --muted: #aaacb8;
+        --accent: #b3a8ff;
+        --green: #75d8ad;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          14px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+        overflow-wrap: anywhere;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(26px, 3vw, 34px);
+        letter-spacing: -0.045em;
+        line-height: 1.25;
+        font-weight: 650;
+      }
+      h2 {
+        font-size: 16px;
+        letter-spacing: -0.02em;
+      }
+      h3 {
+        font-size: 17px;
+        line-height: 1.4;
+      }
+      p,
+      small,
+      .muted,
+      summary {
+        color: var(--muted);
+      }
+      small,
+      .small {
+        font-size: 12px;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 9px 11px;
+        min-width: 0;
+      }
+      button,
+      summary,
+      select {
+        cursor: pointer;
+      }
+      button,
+      .btn,
+      .row,
+      header,
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      button,
+      .btn {
+        font-size: 13px;
+        font-weight: 550;
+        justify-content: center;
+        transition: background 0.15s;
+      }
+      button:hover:not(:disabled),
+      .btn:hover,
+      summary:hover {
+        background: var(--raised);
+        color: white;
+      }
+      button:disabled,
+      select:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      .primary {
+        background: #b2a5ff;
+        border-color: transparent;
+        color: #19152c;
+        padding-inline: 17px;
+      }
+      .primary:hover:not(:disabled) {
+        background: #c8bfff;
+        color: #19152c;
+      }
+      svg {
+        width: 17px;
+        height: 17px;
+        flex: none;
+        vertical-align: middle;
+      }
+      header {
+        height: 65px;
+        border-bottom: 1px solid var(--line);
+        justify-content: space-between;
+        padding: 0 26px;
+        background: #141518;
+      }
+      .brand {
+        font-size: 17px;
+        font-weight: 650;
+        letter-spacing: -0.04em;
+        gap: 11px;
+      }
+      .brand svg {
+        width: 28px;
+        height: 28px;
+        color: var(--accent);
+      }
+      .profile {
+        position: relative;
+      }
+      #account {
+        border: 0;
+        background: transparent;
+      }
+      #account img {
+        border-radius: 50%;
+      }
+      #menu {
+        position: absolute;
+        right: 0;
+        top: 48px;
+        padding: 18px;
+        width: min(310px, 92vw);
+        z-index: 3;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        border-radius: 12px;
+        box-shadow: 0 12px 40px #0006;
+      }
+      #menu input {
+        width: 100%;
+        margin: 8px 0 12px;
+      }
+      #menu button {
+        width: 100%;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: 288px minmax(0, 1fr);
+        min-height: calc(100vh - 65px);
+      }
+      aside {
+        background: #141518;
+        border-right: 1px solid var(--line);
+        padding: 30px 23px;
+      }
+      aside h2 {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 14px;
+      }
+      aside h2 svg {
+        color: var(--muted);
+      }
+      aside section + section {
+        border-top: 1px solid var(--line);
+        margin-top: 25px;
+        padding-top: 24px;
+      }
+      aside input,
+      select {
+        width: 100%;
+        background: var(--bg);
+        font-size: 13px;
+        margin-top: 6px;
+      }
+      label,
+      .caption {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 550;
+        margin-top: 17px;
+      }
+      #skills {
+        margin-top: 13px;
+        font-size: 13px;
+      }
+      #syncNote,
+      #job {
+        font-size: 12px;
+        margin-top: 9px;
+      }
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 7px;
+      }
+      .tag {
+        padding: 3px 8px;
+        background: var(--raised);
+        border: 1px solid #ffffff0c;
+        border-radius: 6px;
+        font-size: 12px;
+        color: #d5d6df;
+      }
+      .quiet {
+        color: var(--accent);
+        padding: 7px 0;
+        border: 0;
+        background: none;
+      }
+      #filtersToggle {
+        display: none;
+      }
+      main {
+        width: min(100%, 932px);
+        margin: 0 auto;
+        padding: clamp(38px, 7vh, 86px) 46px;
+        min-width: 0;
+      }
+      .intro {
+        margin: 8px 0 24px;
+        font-size: 15px;
+      }
+      .composer,
+      article,
+      .box {
+        border: 1px solid var(--line);
+        border-radius: 13px;
+        background: var(--panel);
+        padding: 20px;
+      }
+      .composer {
+        padding: 15px 16px;
+        border-color: #404149;
+      }
+      .composer:focus-within {
+        border-color: var(--accent);
+      }
+      textarea {
+        resize: vertical;
+        min-height: 55px;
+        width: 100%;
+        padding: 2px;
+        border: 0;
+        font-size: 16px;
+        background: none;
+      }
+      textarea:focus-visible {
+        outline: 0;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .wrap {
+        flex-wrap: wrap;
+      }
+      .composer .row {
+        flex-wrap: wrap;
+      }
+      .composer select {
+        width: auto;
+        margin: 0;
+        background: transparent;
+        border: 0;
+        color: var(--muted);
+        padding-left: 0;
+      }
+      #results {
+        display: grid;
+        gap: 14px;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      #status {
+        margin: 24px 0 12px;
+      }
+      .examples {
+        margin-top: 12px;
+      }
+      .examples h2 {
+        font-size: 13px;
+        color: var(--muted);
+        margin-bottom: 12px;
+      }
+      .example {
+        width: 100%;
+        text-align: left;
+        background: none;
+        border: 0;
+        border-bottom: 1px solid var(--line);
+        border-radius: 0;
+        justify-content: start;
+        padding: 15px 10px;
+        gap: 14px;
+        font-size: 14px;
+        font-weight: 450;
+      }
+      .example svg:first-child {
+        color: var(--accent);
+        width: 32px;
+        height: 32px;
+        padding: 7px;
+        background: #a696ff12;
+        border-radius: 8px;
+      }
+      .example svg:last-child {
+        margin-left: auto;
+        color: var(--muted);
+      }
+      article h3 {
+        margin: 11px 0;
+      }
+      article p {
+        margin: 14px 0;
+        font-size: 13px;
+      }
+      article h3 a {
+        color: inherit;
+      }
+      article footer {
+        border-top: 1px solid var(--line);
+        padding-top: 13px;
+        margin-top: 16px;
+      }
+      .good {
+        color: var(--green);
+      }
+      .tech {
+        color: var(--accent);
+        background: #ad9fff10;
+      }
+      .error {
+        color: #ffada9;
+      }
+      details {
+        margin-top: 15px;
+      }
+      summary {
+        font-size: 13px;
+        padding: 7px 0;
+      }
+      pre,
+      code {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font:
+          12px/1.6 ui-monospace,
+          monospace;
+      }
+      pre {
+        padding: 14px;
+        border-radius: 8px;
+        background: #0e0e12;
+        max-height: 420px;
+        overflow: auto;
+      }
+      .spin {
+        display: inline-block;
+        border: 2px solid #ad9fff42;
+        border-top-color: var(--accent);
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        animation: spin 0.75s linear infinite;
+        vertical-align: middle;
+        margin-right: 6px;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @keyframes pulse {
+        to {
+          opacity: 0.48;
+        }
+      }
+      .skeleton {
+        height: 224px;
+        animation: pulse 1s alternate infinite;
+      }
+      .skeleton i {
+        display: block;
+        background: #2b2c33;
+        height: 13px;
+        border-radius: 5px;
+        margin: 8px 0 20px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 900px) {
+        main {
+          padding: 36px 24px;
+        }
+        .layout {
+          grid-template-columns: 245px minmax(0, 1fr);
+        }
+        aside {
+          padding: 24px 16px;
+        }
+      }
+      @media (max-width: 720px) {
+        .layout {
+          display: block;
+        }
+        header {
+          height: 58px;
+          padding: 0 14px;
+        }
+        .brand {
+          font-size: 15px;
+        }
+        .profile {
+          max-width: 52%;
+        }
+        #account {
+          max-width: 100%;
+          padding: 5px;
+        }
+        #handle {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        #filtersToggle {
+          display: flex;
+          width: 100%;
+          justify-content: space-between;
+          border-radius: 0;
+          border: 0;
+          border-bottom: 1px solid var(--line);
+          padding: 12px 18px;
+        }
+        aside {
+          border: 0;
+          border-bottom: 1px solid var(--line);
+        }
+        aside.closed {
+          display: none;
+        }
+        main {
+          padding: 28px 16px;
+        }
+        .composer,
+        article {
+          padding: 14px;
+        }
+        .primary {
+          padding: 10px 12px;
+        }
+        .composer .between {
+          gap: 5px;
+        }
+        button,
+        select {
+          min-height: 40px;
+        }
+        .example {
+          padding-inline: 2px;
+        }
+        .composer select {
+          font-size: 12px;
+        }
+        input,
+        aside input {
+          font-size: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><span data-icon="logo"></span>OSS Triage</div>
+      <div class="profile">
+        <button id="account" aria-expanded="false" aria-controls="menu">
+          <span data-icon="user"></span><span id="handle">GitHub profile</span
+          ><span data-icon="down"></span>
+        </button>
+        <form id="menu" hidden>
+          <label style="margin: 0" for="username">GitHub username</label
+          ><input
+            id="username"
+            required
+            maxlength="39"
+            pattern="[a-zA-Z0-9\-]+"
+            placeholder="octocat"
+            autocomplete="off"
+          /><button class="primary" id="sync">Sync profile</button>
+          <p id="syncNote" role="status"></p>
+        </form>
       </div>
-
-      <div>
-        <div class="section-label">Repository Size Tier</div>
-        <div class="pill-group" id="sizePills">
-          <div class="pill" data-size="small" onclick="selectSize(this)">Small</div>
-          <div class="pill active" data-size="medium" onclick="selectSize(this)">Medium</div>
-          <div class="pill" data-size="large" onclick="selectSize(this)">Large</div>
-          <div class="pill" data-size="any" onclick="selectSize(this)">Any</div>
-        </div>
-        <div class="muted-note" id="sizeDesc">1.5k – 15k stars</div>
-      </div>
-
-      <div>
-        <div class="section-label">Target Repo (Optional)</div>
-        <input id="targetRepo" type="text" placeholder="e.g. prometheus/prometheus" style="width: 100%;" />
-        <div style="display:flex; gap:6px; margin-top:8px;">
-          <button id="indexBtn" style="flex:1;" onclick="syncSpecificRepo()">Index Repo</button>
-        </div>
-        <div id="repoSyncNote" role="status" class="muted-note"></div>
-      </div>
-    </aside>
-
-    <main>
-      <div class="composer">
-        <textarea id="promptInput" placeholder="Describe the issue, domain, or technologies...">Recommend issues</textarea>
-        <div class="composer-footer">
-          <div class="presets">
-            <button class="preset-btn" onclick="setPreset('Recommend issues')">Top 3 Matches</button>
-            <button class="preset-btn" onclick="setPreset('Backend concurrency or performance bug')">Backend / Concurrency</button>
-            <button class="preset-btn" onclick="setPreset('Find beginner bugs')">Beginner</button>
+    </header>
+    <div class="layout">
+      <button id="filtersToggle" aria-expanded="false" aria-controls="filters">
+        Profile & filters <span data-icon="down"></span>
+      </button>
+      <aside id="filters" class="closed">
+        <section>
+          <h2><span data-icon="user"></span>Developer profile</h2>
+          <div id="skills">
+            <p>Sync GitHub to match issues with your projects and skills.</p>
           </div>
-          <button id="cancelBtn" hidden onclick="chatController?.abort()">Stop waiting</button><button id="runBtn" class="primary" onclick="runTriage()">Run Triage</button>
-        </div>
-      </div>
-
-      <div id="statusBar" class="status-bar" style="display:none;"></div>
-
-      <details id="traceBox" class="trace-box" style="display:none;">
-        <summary id="traceSummary">Agent Tool Trace (0 calls)</summary>
-        <div id="traceList"></div>
-      </details>
-
-      <div id="outputCard" class="output-card" style="display:none;">
-        <div class="output-header">
-          <span class="section-label" style="margin:0;">Verified issues and patch planning</span>
-          <button id="copyJsonBtn" onclick="copyPatchJson()" style="display:none;">Copy Patch JSON</button>
-        </div>
-        <div id="replyBody" class="markdown-body"></div>
-      </div>
-    </main>
-  </div>
-
-  <script>
-    let selectedSize = "medium";
-    let lastExtractedJson = "";
-
-    const SIZE_LABELS = {
-      small: "0 – 1,499 stars",
-      medium: "1.5k – 15k stars",
-      large: "> 15k stars (flagship open-source projects)",
-      any: "All star counts",
-    };
-
-    function selectSize(el) {
-      document.querySelectorAll(".pill").forEach(p => p.classList.remove("active"));
-      el.classList.add("active");
-      selectedSize = el.dataset.size;
-      document.getElementById("sizeDesc").textContent = SIZE_LABELS[selectedSize];
-    }
-
-    function setPreset(text) {
-      document.getElementById("promptInput").value = text;
-    }
-
-    async function onboardProfile() {
-      const username = document.getElementById("ghUser").value.trim();
-      if (!username) return;
-      const btn = document.getElementById("onboardBtn");
-      btn.disabled = true;
-      btn.textContent = "Syncing...";
-      document.getElementById("profileNote").textContent = "Fetching GitHub repos & PR history...";
-
-      try {
-        const data = await request("/profile/github", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ github_username: username, auto_sync_repos: true }),
-        },90000);
-
-        const skillsEl = document.getElementById("skillsList");
-        skillsEl.innerHTML = (data.inferred_skills || [])
-          .map(s => `<span class="tag">${escapeHtml(s)}</span>`)
-          .join("");
-        document.getElementById("profileNote").textContent =
-          `Indexed profile & queued ${(data.background_synced_repos || []).length} repos.`;
-        if(data.embedding_error) document.getElementById("profileNote").textContent+=" Profile embeddings unavailable · "+data.embedding_error.replaceAll("_"," ");
-      } catch (err) {
-        document.getElementById("profileNote").textContent = `Error: ${err.message}`;
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Sync GitHub Profile";
+          <button class="quiet" id="connect">
+            <span data-icon="refresh"></span>Sync GitHub profile
+          </button>
+        </section>
+        <section>
+          <h2><span data-icon="filters"></span>Search filters</h2>
+          <label
+            >Repository size<select id="size">
+              <option value="any">All sizes</option>
+              <option value="small">Small · under 1.5k stars</option>
+              <option value="medium">Medium · 1.5k–15k</option>
+              <option value="large">Large · over 15k</option>
+            </select></label
+          >
+          <label
+            >Issue difficulty<select id="difficulty">
+              <option value="any">Any difficulty</option>
+              <option value="beginner">Beginner</option>
+              <option value="advanced">Advanced</option>
+            </select></label
+          >
+          <label
+            >Target repository · optional<input
+              id="repo"
+              placeholder="owner/repository"
+              autocomplete="off"
+          /></label>
+          <small id="override" hidden>Target repository overrides size.</small>
+          <button class="quiet" id="index">
+            <span data-icon="database"></span>Index repository
+          </button>
+          <p role="status" id="job"></p>
+        </section>
+      </aside>
+      <main>
+        <h1>Find your next contribution</h1>
+        <p class="intro">
+          Discover open GitHub issues that fit your skills, checked live for
+          availability.
+        </p>
+        <form class="composer" id="search">
+          <textarea
+            rows="2"
+            id="query"
+            maxlength="2000"
+            aria-label="Search issues"
+            placeholder="Describe a technology, problem or area of interest…"
+          ></textarea>
+          <div class="row between">
+            <select id="count" aria-label="Recommendation count">
+              <option value="5">5 issues</option>
+              <option value="3">3 issues</option>
+              <option value="1">1 issue</option>
+            </select>
+            <div class="row">
+              <button type="button" hidden id="cancel">Stop</button
+              ><button class="primary" id="find">
+                <span data-icon="search"></span>Find issues
+              </button>
+            </div>
+          </div>
+        </form>
+        <div id="status" role="status"></div>
+        <div id="results"></div>
+        <div id="examples" class="examples"><h2>Try a search</h2></div>
+        <div id="debug"></div>
+      </main>
+    </div>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const paths = {
+        logo: "M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5",
+        user: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2",
+        down: "m6 9 6 6 6-6",
+        search: "M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M16 16l6 6",
+        filters: "M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
+        database:
+          "M3 6a9 4 0 1 1 18 0 9 4 0 1 1-18 0v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0",
+        refresh: "M21 3v6h-6M3 21v-6h6M4 9a9 9 0 0 1 16-2M20 15a9 9 0 0 1-16 2",
+        code: "m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18",
+        arrow: "M5 19 19 5M5 5h14v14",
+        layers: "M4 4h16v6H4zM4 14h16v6H4zM7 7h1m-1 10h1",
+        check: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6",
+      };
+      function icon(key) {
+        const ns = "http://www.w3.org/2000/svg",
+          svg = document.createElementNS(ns, "svg"),
+          p = document.createElementNS(ns, "path");
+        for (const [k, v] of Object.entries({
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": 1.7,
+          "stroke-linejoin": "round",
+          "stroke-linecap": "round",
+          "aria-hidden": true,
+        }))
+          svg.setAttribute(k, v);
+        p.setAttribute("d", paths[key]);
+        svg.append(p);
+        return svg;
       }
-    }
-
-    let chatController;
-    async function request(url, options={}, timeout=12000) {
-      const controller=new AbortController();
-      const stop=()=>controller.abort();
-      options.signal?.addEventListener("abort",stop);
-      const timer=setTimeout(stop,timeout);
-      try {
-        const response=await fetch(url,{...options,signal:controller.signal});
-        const data=await response.json();
-        if(!response.ok) throw new Error(typeof data.detail==="string"?data.detail:"Request failed ("+response.status+")");
-        return data;
-      } catch(err) {
-        if(controller.signal.aborted) throw new Error(options.signal?.aborted?"Stopped waiting.":"Request timed out.");
-        throw err;
-      } finally {
-        clearTimeout(timer);
-        options.signal?.removeEventListener("abort",stop);
+      document
+        .querySelectorAll("[data-icon]")
+        .forEach((e) => e.replaceWith(icon(e.dataset.icon)));
+      function el(tag, cls = "", ...children) {
+        const node = document.createElement(tag);
+        node.className = cls;
+        node.append(...children);
+        return node;
       }
-    }
-    async function tracked(url,payload,display,signal) {
-      const id=Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
-      const start=Date.now();
-      let active=true;
-      async function poll(){
+      function button(label, action, cls = "") {
+        const b = el("button", cls, label);
+        b.type = "button";
+        b.onclick = action;
+        return b;
+      }
+      function link(label, url) {
+        const a = el("a", "", label);
+        if (/^https:\/\/github\.com\//i.test(url)) {
+          a.href = url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+        }
+        return a;
+      }
+      function disclosure(title, ...children) {
+        return el("details", "", el("summary", "", title), ...children);
+      }
+      function raw(title, data) {
+        return disclosure(title, el("pre", "", JSON.stringify(data, null, 2)));
+      }
+      function tags(values, cls = "") {
+        return el(
+          "div",
+          "tags",
+          ...values.map((x) => el("span", "tag " + cls, x)),
+        );
+      }
+      function wait(node, message) {
+        node.replaceChildren(el("span", "spin"), message);
+      }
+      async function request(path, data, signal, timeout = 120000) {
+        const controller = new AbortController(),
+          cancel = () => controller.abort(),
+          timer = setTimeout(cancel, timeout);
+        signal?.addEventListener("abort", cancel);
         try {
-          const data=await request("/progress/"+id,{},3000);
-          if(active && data.active?.length)
-            display.textContent="Working · "+[...new Set(data.active)].join(" / ").replaceAll("_"," ")+" · "+Math.floor((Date.now()-start)/1000)+"s";
-        } catch {}
-        if(active) setTimeout(poll,1200);
+          const res = await fetch(path, {
+            signal: controller.signal,
+            ...(data
+              ? {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(data),
+                }
+              : {}),
+          });
+          const value = await res.json().catch(() => null);
+          if (!res.ok || !value)
+            throw Error(
+              typeof value?.detail === "string"
+                ? value.detail
+                : "Request failed. Check the input and try again.",
+            );
+          return value;
+        } catch (e) {
+          if (controller.signal.aborted)
+            throw Error(
+              signal?.aborted
+                ? "Stopped waiting."
+                : "Request timed out. Try again.",
+            );
+          throw e;
+        } finally {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", cancel);
+        }
       }
-      const timer=setTimeout(poll,500);
-      try {
-        return await request(url,{method:"POST",signal,headers:{"Content-Type":"application/json","X-Request-ID":id},body:JSON.stringify(payload)},180000);
-      } finally {active=false; clearTimeout(timer);}
-    }
-
-    let lastJob;
-    async function syncSpecificRepo() {
-      const raw=document.getElementById("targetRepo").value.trim();
-      const note=document.getElementById("repoSyncNote");
-      const btn=document.getElementById("indexBtn");
-      if(btn.disabled)return;
-      if(!/^[\w-]+\/[\w.-]+$/.test(raw)){note.textContent="Use owner/repo format.";return;}
-      const [owner,name]=raw.split("/");
-      btn.disabled=true;
-      note.textContent="Checking index job…";
-      const post={method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({owner,name,max_pages:2})};
-      try {
-        const retry=lastJob?.repo===raw && lastJob.status==="failed";
-        const pending=sessionStorage.getItem("index:"+raw);
-        let job=pending ? await request("/repos/jobs/"+pending) :
-          await request(retry?"/repos/jobs/"+lastJob.job_id+"/retry":"/repos/sync",post);
-        sessionStorage.setItem("index:"+raw,job.job_id);
-        const until=Date.now()+300000;
-        for(;;){
-          lastJob=job;
-          note.textContent=(job.status===job.stage?job.status:job.status+" · "+job.stage)+" · "+(job.elapsed_seconds||0)+"s · "+job.fetched+" fetched, "+job.processed+" processed, "+job.skipped+" skipped, "+job.embedded+" embedded";
-          if(["completed","failed"].includes(job.status)){
-            sessionStorage.removeItem("index:"+raw);
-            if(job.error) note.textContent+=" · "+job.error;
-            if(job.has_more) note.textContent+=" · More pages available. Continue indexing to resume.";
-            break;
+      function toggle(id, control, open) {
+        $(id).hidden = !open;
+        $(control).setAttribute("aria-expanded", open);
+      }
+      function menu(open) {
+        toggle("menu", "account", open);
+        if (open) $("username").focus();
+      }
+      $("account").onclick = () => menu($("menu").hidden);
+      $("connect").onclick = () => menu(true);
+      document.addEventListener("click", (e) => {
+        if (!e.target.closest(".profile,#connect")) menu(false);
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !$("menu").hidden) {
+          menu(false);
+          $("account").focus();
+        }
+      });
+      $("filtersToggle").onclick = () => {
+        $("filtersToggle").setAttribute(
+          "aria-expanded",
+          !$("filters").classList.toggle("closed"),
+        );
+      };
+      let profile = null;
+      function showProfile(full = false) {
+        const area = $("skills");
+        area.replaceChildren();
+        for (const [name, items] of Object.entries({
+          ...profile.skill_groups,
+          "Starred interests": profile.interests || [],
+        })) {
+          if (!items.length || (!full && name === "Starred interests"))
+            continue;
+          area.append(
+            el("div", "caption", name[0].toUpperCase() + name.slice(1)),
+            tags(full ? items : items.slice(0, 4)),
+          );
+        }
+        if (!area.childElementCount)
+          area.append(
+            el("p", "", "No public skills found. Search by topic below."),
+          );
+        area.append(
+          button(
+            full ? "Show less" : "Full profile",
+            () => showProfile(!full),
+            "quiet",
+          ),
+        );
+        if (full) area.append(el("p", "small", profile.preferences_summary));
+      }
+      $("menu").onsubmit = async (e) => {
+        e.preventDefault();
+        if ($("sync").disabled) return;
+        $("sync").disabled = $("username").disabled = true;
+        wait($("syncNote"), "Syncing developer profile…");
+        wait($("connect"), "Syncing…");
+        try {
+          profile = await request("/profile/github", {
+            github_username: $("username").value.trim(),
+          });
+          $("handle").textContent = profile.username;
+          const avatar = el("img");
+          avatar.width = avatar.height = 24;
+          avatar.alt = "";
+          avatar.referrerPolicy = "no-referrer";
+          avatar.onerror = () => avatar.replaceWith(icon("user"));
+          avatar.src =
+            "https://github.com/" +
+            encodeURIComponent(profile.username) +
+            ".png?size=48";
+          $("account").firstElementChild.replaceWith(avatar);
+          showProfile();
+          $("syncNote").textContent = "Profile synced.";
+          $("connect").textContent = "Sync again";
+          if (profile.embedding_error || profile.warnings?.length)
+            $("syncNote").textContent +=
+              " Some profile data is unavailable. Retry sync.";
+          else menu(false);
+        } catch (err) {
+          $("syncNote").textContent = err.message;
+          $("connect").textContent = "Retry sync";
+        } finally {
+          $("sync").disabled = $("username").disabled = false;
+        }
+      };
+      let job;
+      const validRepo = (r) => /^[\w-]+\/[\w.-]+$/.test(r);
+      $("repo").oninput = () => {
+        $("size").disabled = !!$("repo").value.trim();
+        $("override").hidden = !$("size").disabled;
+      };
+      $("index").onclick = async () => {
+        const repo = $("repo").value.trim(),
+          b = $("index"),
+          note = $("job"),
+          key = "index:" + repo;
+        if (!validRepo(repo)) {
+          note.textContent = "Use owner/repository.";
+          return;
+        }
+        if (b.disabled) return;
+        b.disabled = true;
+        wait(note, "Checking index…");
+        try {
+          const [owner, name] = repo.split("/"),
+            id = sessionStorage.getItem(key);
+          job = id
+            ? await request("/repos/jobs/" + id)
+            : await request(
+                job?.repo === repo && job.status === "failed"
+                  ? "/repos/jobs/" + job.job_id + "/retry"
+                  : "/repos/sync",
+                { owner, name, max_pages: 2 },
+              );
+          sessionStorage.setItem(key, job.job_id);
+          const end = Date.now() + 300000;
+          while (!["completed", "failed"].includes(job.status)) {
+            wait(
+              note,
+              repo + " · " + job.status + " · " + job.processed + " processed",
+            );
+            if (Date.now() > end)
+              throw Error("Polling paused. Check status to resume.");
+            await new Promise((done) => setTimeout(done, 1500));
+            job = await request("/repos/jobs/" + job.job_id);
           }
-          if(Date.now()>until) throw new Error("Polling paused. Check status to resume.");
-          await new Promise(resolve=>setTimeout(resolve,1500));
-          job=await request("/repos/jobs/"+job.job_id);
+          sessionStorage.removeItem(key);
+          note.textContent =
+            repo +
+            " · " +
+            job.status +
+            " · " +
+            job.processed +
+            " processed. " +
+            (job.error || "") +
+            (job.has_more ? " More pages available." : "");
+        } catch (err) {
+          if (err.message.includes("expired")) sessionStorage.removeItem(key);
+          note.textContent = err.message;
+        } finally {
+          b.disabled = false;
+          b.textContent = sessionStorage.getItem(key)
+            ? "Check status"
+            : job?.status === "failed"
+              ? "Retry indexing"
+              : job?.has_more
+                ? "Continue indexing"
+                : "Index repository";
         }
-      } catch(err) {
-        if(err.message.includes("expired"))sessionStorage.removeItem("index:"+raw);
-        note.textContent="Indexing status unavailable · "+err.message;
-      } finally {
-        btn.disabled=false;
-        btn.textContent=sessionStorage.getItem("index:"+raw)?"Check status":lastJob?.status==="failed"?"Retry":"Index Repo";
+      };
+      for (const [name, text] of [
+        ["code", "Beginner issues in React"],
+        ["database", "PostgreSQL query performance"],
+        ["layers", "Python asyncio bugs"],
+      ]) {
+        const b = button(
+          text,
+          () => {
+            $("query").value = text;
+            $("query").focus();
+          },
+          "example",
+        );
+        b.prepend(icon(name));
+        b.append(icon("arrow"));
+        $("examples").append(b);
       }
-    }
-
-    async function runTriage() {
-      const username = document.getElementById("ghUser").value.trim() || "default_dev";
-      const basePrompt = document.getElementById("promptInput").value.trim();
-      const targetRepo = document.getElementById("targetRepo").value.trim();
-      if (!basePrompt) return;
-
-      const message = basePrompt;
-      const runBtn = document.getElementById("runBtn");
-      const statusBar = document.getElementById("statusBar");
-      runBtn.disabled = true;
-      runBtn.textContent = "Running...";
-      statusBar.style.display = "flex";
-      const t0 = performance.now();
-      statusBar.textContent = "Agent searching hybrid index & checking GitHub availability...";
-
-      try {
-        chatController=new AbortController();
-        document.getElementById("cancelBtn").hidden=false;
-        const data=await tracked("/chat",{username,message,reset_history:true,repo_size:selectedSize,repo_full_name:targetRepo||null},statusBar,chatController.signal);
-        const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
-        statusBar.textContent = `Completed in ${elapsed}s`;
-
-        const tools = Object.entries(data.diagnostics?.performance?.stage_ms || {}).map(([stage,ms])=>stage.replaceAll("_"," ")+" · "+ms+" ms");
-        const traceBox = document.getElementById("traceBox");
-        traceBox.style.display = "block";
-        document.getElementById("traceSummary").textContent = `Stage timings (${tools.length} stages)`;
-        document.getElementById("traceList").innerHTML = tools
-          .map((t, i) => `<div class="trace-item">${i + 1}. ${escapeHtml(t)}</div>`)
-          .join("");
-
-        const jsonMatch = (data.reply || "").match(/```json\s*([\s\S]*?)```/);
-        lastExtractedJson = jsonMatch ? jsonMatch[1].trim() : "";
-        document.getElementById("copyJsonBtn").style.display = lastExtractedJson ? "inline-block" : "none";
-
-        document.getElementById("outputCard").style.display = "block";
-        const body=document.getElementById("replyBody");
-        body.replaceChildren();
-        body.style.whiteSpace="pre-wrap";
-        if (!data.recommendations?.length) body.textContent=data.reply;
-        else if (data.diagnostics.api_errors.length) body.append("Partial GitHub search. Showing live-checked matches.\n");
-        if(data.recommendations?.length && data.diagnostics.degraded)
-          body.append({bm25_only:"Dense embeddings unavailable. Using BM25 only.",partial_embeddings:"Some new issues have lexical matches only.",lexical_matches:"Only BM25 matches qualified."}[data.diagnostics.degraded]+"\n");
-        for (const item of data.recommendations || []) {
-          const row=document.createElement("p");
-          const link=document.createElement("a");
-          link.href=item.issue_url;
-          link.textContent=item.repo_full_name+" #"+item.issue_number+" · "+item.title;
-          link.target="_blank";
-          link.rel="noopener";
-          const button=document.createElement("button");
-          button.textContent="Create patch plan";
-          button.className="preset-btn";
-          const details=document.createElement("pre");
-          details.style.whiteSpace="pre-wrap";
-          button.onclick=async()=>{
-            button.disabled=true;
-            details.textContent="Rechecking issue and retrieving pinned code…";
-            try {
-              const plan=await tracked("/patch-plan",{repo_full_name:item.repo_full_name,issue_number:item.issue_number},details);
-              details.textContent=JSON.stringify(plan,null,2);
-              lastExtractedJson=plan.status==="grounded" ? details.textContent : "";
-              document.getElementById("copyJsonBtn").style.display=lastExtractedJson?"inline-block":"none";
-            } catch(err) { details.textContent="Plan request failed · "+err.message; }
-            finally { button.disabled=false; }
-          };
-          row.append(link,"\n"+item.provenance.join(" + ")+" · Verified actionable · "+item.stars+" stars\n",button,details);
-          body.append(row);
-        }
-      } catch (err) {
-        statusBar.textContent = `Request error: ${err.message}`;
-      } finally {
-        document.getElementById("cancelBtn").hidden=true;
-        runBtn.disabled = false;
-        runBtn.textContent = "Run Triage";
+      function card(item) {
+        const article = el("article"),
+          repo = item.repo_full_name + " #" + item.issue_number;
+        const head = el(
+          "div",
+          "row between wrap muted small",
+          repo,
+          el(
+            "span",
+            "",
+            item.stars != null
+              ? "☆ " + item.stars.toLocaleString() + " stars"
+              : "",
+          ),
+        );
+        const skills = item.matched_skills || [],
+          terms = item.matched_terms || [];
+        const why = skills.length
+          ? "Matches your experience with " +
+            skills.slice(0, 4).join(", ") +
+            "."
+          : terms.length
+            ? "Mentions " +
+              terms.join(", ") +
+              " in the issue or repository metadata."
+            : item.channels.skill
+              ? "Related to your project profile."
+              : "Related to your search topic.";
+        const action = button("Generate patch plan", () =>
+          openPlan(item, action),
+        );
+        const verified = item.verification.status === "verified_actionable";
+        article.append(
+          head,
+          el("h3", "", link(item.title, item.issue_url)),
+          tags([
+            item.estimated_difficulty === "unknown"
+              ? "Difficulty unknown"
+              : item.estimated_difficulty,
+            ...item.labels,
+          ]),
+          tags(item.technologies || [], "tech"),
+          el("p", "", why),
+          el(
+            "footer",
+            "row between wrap",
+            el(
+              "span",
+              verified ? "row good small" : "muted",
+              verified ? icon("check") : "",
+              verified ? "Live verified" : "Not verified",
+            ),
+            el("div", "row wrap", link("GitHub ↗", item.issue_url), action),
+          ),
+        );
+        return article;
       }
-    }
-
-    function copyPatchJson() {
-      if (!lastExtractedJson) return;
-      navigator.clipboard.writeText(lastExtractedJson);
-      const btn = document.getElementById("copyJsonBtn");
-      btn.textContent = "Copied";
-      setTimeout(() => { btn.textContent = "Copy Patch JSON"; }, 1500);
-    }
-
-    function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, m => ({
-        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-      }[m]));
-    }
-
-    function renderMarkdown(md) {
-      const codeBlocks = [];
-      let text = md.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => {
-        const idx = codeBlocks.push(`<pre><code>${escapeHtml(code.trim())}</code></pre>`) - 1;
-        return `@@CODEBLOCK_${idx}@@`;
-      });
-
-      text = escapeHtml(text);
-
-      text = text.replace(/\[([^\]]+(?:\[[^\]]*\][^\]]*)*)\]\((https?:\/\/[^\s)]+)\)/g,
-        '<a href="$2" target="_blank" rel="noopener">$1</a>');
-      text = text.replace(/(<a\b[^>]*>[\s\S]*?<\/a>)|`([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)`/g,
-        (match, link, repo) => link || `<a href="https://github.com/${repo}" target="_blank" rel="noopener"><code>${repo}</code></a>`);
-      text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
-      text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-
-      const lines = text.split("\n");
-      const out = [];
-      let inList = false;
-
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line) {
-          if (inList) { out.push("</ul>"); inList = false; }
-          continue;
+      let active;
+      $("cancel").onclick = () => active?.abort();
+      $("query").onkeydown = (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          $("search").requestSubmit();
         }
-        if (line.startsWith("@@CODEBLOCK_")) {
-          if (inList) { out.push("</ul>"); inList = false; }
-          out.push(line);
-          continue;
+      };
+      $("search").onsubmit = async (e) => {
+        e.preventDefault();
+        if (active) return;
+        const repo = $("repo").value.trim(),
+          status = $("status"),
+          results = $("results"),
+          count = Number($("count").value);
+        if (repo && !validRepo(repo)) {
+          status.textContent = "Enter a target in owner/repository format.";
+          return;
         }
-        if (line === "---") {
-          if (inList) { out.push("</ul>"); inList = false; }
-          out.push("<hr style='border:0;border-top:1px solid var(--border);margin:14px 0;'>");
-          continue;
+        active = new AbortController();
+        $("find").disabled = true;
+        $("cancel").hidden = false;
+        $("examples").hidden = true;
+        $("debug").replaceChildren();
+        wait(status, "Finding relevant issues…");
+        results.replaceChildren(
+          ...Array.from({ length: count }, () =>
+            el(
+              "div",
+              "box skeleton",
+              ...[32, 78, 50, 90, 38].map((n) => {
+                const i = el("i");
+                i.style.width = n + "%";
+                return i;
+              }),
+            ),
+          ),
+        );
+        try {
+          const data = await request(
+            "/chat",
+            {
+              username: profile?.username || "default_dev",
+              message: $("query").value.trim() || "Recommend issues",
+              repo_full_name: repo || null,
+              repo_size: repo ? "any" : $("size").value,
+              difficulty: $("difficulty").value,
+              top_k: count,
+            },
+            active.signal,
+          );
+          const list = data.recommendations,
+            diag = data.diagnostics;
+          results.replaceChildren(...list.map(card));
+          status.textContent = list.length
+            ? list.length +
+              " verified " +
+              (list.length === 1 ? "issue" : "issues")
+            : "No verified matches";
+          if (!list.length) {
+            const incomplete =
+              repo &&
+              job?.repo === repo &&
+              (job.has_more || ["running", "queued"].includes(job.status));
+            results.append(
+              el(
+                "div",
+                "box",
+                el("p", "", data.reply),
+                incomplete
+                  ? el(
+                      "p",
+                      "",
+                      "Indexing is incomplete. Continue indexing or retry when the job finishes.",
+                    )
+                  : "",
+                button(
+                  "Retry search",
+                  () => $("search").requestSubmit(),
+                  "quiet",
+                ),
+              ),
+            );
+          } else {
+            if (diag.api_errors?.length)
+              status.append(
+                el(
+                  "p",
+                  "small",
+                  "Partial GitHub search. All shown issues were verified.",
+                ),
+              );
+            if (diag.degraded)
+              status.append(
+                el(
+                  "p",
+                  "small",
+                  diag.degraded === "bm25_only"
+                    ? "Dense search unavailable. Using BM25 only."
+                    : "Some results rely on keyword matches.",
+                ),
+              );
+          }
+          $("debug").append(raw("Developer diagnostics", diag));
+        } catch (err) {
+          results.replaceChildren(
+            button("Retry search", () => $("search").requestSubmit()),
+          );
+          status.replaceChildren(el("span", "error", err.message));
+        } finally {
+          active = null;
+          $("find").disabled = false;
+          $("cancel").hidden = true;
         }
-        if (line.startsWith("### ")) {
-          if (inList) { out.push("</ul>"); inList = false; }
-          out.push(`<h3>${line.slice(4)}</h3>`);
-          continue;
+      };
+      async function openPlan(item, b) {
+        if (b.disabled) return;
+        b.disabled = true;
+        wait(b, "Preparing patch plan…");
+        try {
+          const data = await request("/patch-plan", {
+            repo_full_name: item.repo_full_name,
+            issue_number: item.issue_number,
+          });
+          b.parentNode.after(raw("Patch plan", data));
+          b.remove();
+        } catch {
+          b.textContent = "Retry patch plan";
+          b.disabled = false;
         }
-        if (/^[-*]\s+/.test(line)) {
-          if (!inList) { out.push("<ul>"); inList = true; }
-          out.push(`<li>${line.replace(/^[-*]\s+/, "")}</li>`);
-          continue;
-        }
-        if (inList) { out.push("</ul>"); inList = false; }
-        out.push(`<p>${line}</p>`);
       }
-      if (inList) out.push("</ul>");
-
-      let html = out.join("\n");
-      codeBlocks.forEach((block, idx) => {
-        html = html.replace(`@@CODEBLOCK_${idx}@@`, block);
-      });
-      return html;
-    }
-  </script>
-</body>
+    </script>
+  </body>
 </html>
