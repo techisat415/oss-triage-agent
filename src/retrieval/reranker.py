@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 from src.performance import measured
 
 DEFAULT = dict(
-    query=0.4,
-    skill=0.2,
+    query=0.5,
+    skill=0.1,
     actionability=0.1,
     clarity=0.1,
     difficulty=0.05,
@@ -45,8 +45,17 @@ def rerank_candidates(
         c["estimated_difficulty"] = difficulty_from_labels(labels)
         easy = c["estimated_difficulty"] == "beginner"
         age = (datetime.now(timezone.utc) - c.get("updated_at", c["created_at"])).days
+        relevance = c.get("relevance", {})
+        query = float(c["rrf_score"]) / maximum
+        if relevance.get("requested"):
+            # Profile and repository channels must not count as query evidence.
+            query = (
+                0.6 * relevance["issue"]
+                + 0.35 * max(0, relevance["dense"])
+                + 0.05 * relevance["repository"]
+            )
         c["dimensions"] = dict(
-            query=float(c["rrf_score"]) / maximum,
+            query=query,
             skill=min(1, max(0, float(c["profile_similarity"] or 0))),
             actionability=float(bool(labels & {"help wanted", "bug", "confirmed"})),
             clarity=sum(

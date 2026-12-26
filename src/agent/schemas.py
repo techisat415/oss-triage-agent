@@ -62,6 +62,7 @@ class Recommendation(BaseModel):
     stars: int
     final_score: float
     dimensions: dict[str, float]
+    relevance: dict = {}
     technologies: list[str] = []
     matched_skills: list[str] = []
     summary: str = ""

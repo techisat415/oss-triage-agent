@@ -16,6 +16,7 @@ from src.ingestion.sync_worker import index_nodes
 from src.performance import Workers as ThreadPoolExecutor
 from src.performance import count, report
 from src.retrieval.hybrid_search import hybrid_search, tokens
+from src.retrieval.relevance import assess_relevance
 from src.retrieval.reranker import difficulty_from_labels, rerank_candidates
 
 
@@ -28,8 +29,6 @@ def rejection(c, p):
         [
             c["title"],
             c["body"] or "",
-            c["repo_full_name"],
-            c["primary_language"] or "",
             *c["labels"],
         ]
     ).lower()
@@ -41,8 +40,14 @@ def rejection(c, p):
         )
 
     if (
-        not all(map(matches, p.required))
-        or any(map(matches, p.excluded))
+        not all(
+            matches(t) or t.lower() == (c["primary_language"] or "").lower()
+            for t in p.required
+        )
+        or any(
+            matches(t) or t.lower() == (c["primary_language"] or "").lower()
+            for t in p.excluded
+        )
         or (p.repo and p.repo.lower() != c["repo_full_name"].lower())
     ):
         return "explicit_constraint"
@@ -53,16 +58,16 @@ def rejection(c, p):
     if p.difficulty != "any" and difficulty_from_labels(c["labels"]) != p.difficulty:
         return "difficulty"
     dense = c["channels"].get("dense", {}).get("score", 0)
-    if p.domains and not any(map(matches, p.domains)):
-        return (
-            "technology"
-            if set(c["channels"]) == {"skill"}
-            else ("low_relevance" if dense < 0.65 else None)
-        )
+    reason = assess_relevance(c, p)
+    if reason:
+        return reason
     if (
         not (p.domains or p.required or p.language or p.repo)
         and p.preferred
-        and not any(map(matches, p.preferred))
+        and not any(
+            matches(t) or t.lower() == (c["primary_language"] or "").lower()
+            for t in p.preferred
+        )
         and dense < 0.6
     ):
         return "low_relevance"
@@ -99,6 +104,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
     enrich = []
 
     diag["retrieval_rounds"] = []
+    diag["decisions"] = []
     rejected = set()
 
     def reject(reason, key):
@@ -182,6 +188,15 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                 continue
             reason = rejection(c, p)
             if reason:
+                if key not in rejected:
+                    diag["decisions"].append(
+                        dict(
+                            id=key,
+                            round=round_no + 1,
+                            reason=reason,
+                            relevance=c.get("relevance"),
+                        )
+                    )
                 reject(reason, key)
                 continue
             candidates.append(c)
@@ -250,8 +265,8 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                         body=n["body"],
                         labels=[x["name"] for x in n["labels"]["nodes"]],
                     )
-                    if not eligible(c, p):
-                        reject("explicit_constraint", key)
+                    if reason := rejection(c, p):
+                        reject(reason, key)
                         continue
                     with connection() as conn:
                         count("sql")
@@ -271,6 +286,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                             "final_score",
                             "dimensions",
                             "estimated_difficulty",
+                            "relevance",
                             "channels",
                         ]
                     }
@@ -359,8 +375,10 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
         empty = "GitHub checks were incomplete. Retry shortly or check API limits."
     elif seen and diag["rejections"].get("live_verification") == len(seen):
         empty = "Relevant candidates were found, but none passed live verification. Try another topic."
-    elif diag["rejections"].get("low_relevance") or diag["rejections"].get(
-        "technology"
+    elif (
+        diag["rejections"].get("missing_concept")
+        or diag["rejections"].get("low_relevance")
+        or diag["rejections"].get("technology")
     ):
         empty = "No sufficiently relevant issues were retrieved. Try fewer keywords."
     elif diag["rejections"].get("difficulty") or api.size_rejected:
