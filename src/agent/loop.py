@@ -205,6 +205,8 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                 continue
             candidates.append(c)
         ranked = rerank_candidates(candidates, 40, 40, difficulty=p.difficulty)
+        # A cached linked PR can be stale. Defer it, but always recheck live.
+        ranked.sort(key=lambda row: bool(row.get("has_linked_pr")))
         current["ranked"] = len(ranked)
         current["ranking"] = [
             dict(
@@ -226,14 +228,25 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                 ),
             )
 
+        # When one slot remains, spend up to one batch from round two on
+        # already-ranked candidates before fetching and embedding another page.
         checked = 0
+
+        def budget(round_no=round_no):
+            if round_no:
+                return min(9, 18 - diag["retrieval_rounds"][0]["sent"])
+            return 12 if len(output) == req.top_k - 1 and req.top_k > 1 else 9
+
         with ThreadPoolExecutor(3) as pool:
             while (
-                ranked and checked < 9 and len(output) < req.top_k and api.remaining > 0
+                ranked
+                and checked < budget()
+                and len(output) < req.top_k
+                and api.remaining > 0
             ):
                 batch = []
                 while ranked and len(batch) < min(
-                    3, 9 - checked, req.top_k - len(output)
+                    3, budget() - checked, req.top_k - len(output)
                 ):
                     c = ranked.pop(0)
                     if (
@@ -245,7 +258,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                         batch.append(c)
                 checked += len(batch)
                 current["sent"] += len(batch)
-                for c, (v, n) in zip(batch, pool.map(check, batch)):
+                for c, (v, n) in zip(batch, pool.map(check, batch), strict=True):
                     key = c["github_id"]
                     seen.add(key)
                     diag["verification"].append(v.model_dump(mode="json"))

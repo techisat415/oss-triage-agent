@@ -205,6 +205,15 @@ def plan_search(intent, skills=(), **kwargs):
     if p.repo:
         p.repo_size = "any"
     intent = re.sub(r"\bbeginner[- ]friendly\b", "beginner", intent, flags=re.I)
+    if not p.repo and p.repo_size == "any":
+        size = re.search(
+            r"\b(small|medium|large)(?:[- ]sized?)? (?:repos?|repositories|projects?)\b",
+            intent,
+            re.I,
+        )
+        if size:
+            p.repo_size = size[1].lower()
+            intent = intent[: size.start()] + intent[size.end() :]
     p.domains = concepts(intent)
     p.technologies = [t for t in p.domains if t in TECHNOLOGIES]
     p.concepts = [t for t in p.domains if t not in TECHNOLOGIES]

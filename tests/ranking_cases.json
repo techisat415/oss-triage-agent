@@ -1,0 +1,65 @@
+[
+ ["Backend issues related to concurrency", [
+ [0,0,"Cross-source join performance (tracking)","Consider read and write concurrency and the choice of join DB backend."],
+ [2,1,"Race condition in the HTTP request worker pool","Steps to reproduce: submit two jobs at once. Expected result: each request should return its own response."],
+ [0,0,"Pointer arithmetic in compiler backend","Concurrent shader compilation corrupts GLSL pointers."],
+ [2,1,"Backend deadlock on request cancellation","Fix the lock order in the handler. It should release the worker before returning."],
+ [0,0,"Recover desktop window on Ubuntu Dock","Reopen minimized UI windows after a theme change."],
+ [1,0,"Backend concurrency tracking issue","Gather alternatives for concurrent requests. Awaiting decision."]]],
+ ["React hooks and state management", [
+ [0,0,"React to state changes in a Git hook","Update repository hooks on branch checkout."],
+ [2,1,"React hooks lose state after remount","Steps to reproduce: edit input, reorder and remount. Expected result: keep the value."],
+ [0,0,"React hooks API documentation","Document the supported versions."],
+ [2,1,"Fix stale useState in React hooks","The checkbox should show the selected state after the dialog closes."],
+ [0,0,"State management for Vue hooks","Handle errors when Vue refreshes."],
+ [1,0,"React state management hooks roadmap","Open questions about design."]]],
+ ["Python issues involving machine learning", [
+ [0,0,"Python learning resources","Update the learning guide for a virtual machine."],
+ [2,1,"Python classifier training crashes","Steps to reproduce: train the classifier on an empty fold. Expected result: report invalid input."],
+ [0,0,"Machine learning in Java","Document Java model loading."],
+ [2,1,"Python machine learning pipeline","Fix inference batch padding to prevent invalid predictions in the final batch."],
+ [0,0,"Python package release","Bump documentation links."],
+ [1,0,"Python machine learning design discussion","Which ML framework should we adopt?"]]],
+ ["Database transaction handling", [
+ [0,0,"Payment transaction UI","Use database icons for financial transactions."],
+ [2,1,"Database transaction leaks on timeout","Expected behavior: rollback should return the pooled connection."],
+ [0,0,"Database dashboard","Change the font of the header."],
+ [2,1,"PostgreSQL savepoint rollback","Fix the nested transaction after cancellation by restoring the outer connection."],
+ [0,0,"Transaction status text","Change wallet color."],
+ [1,0,"Database transaction roadmap","Needs discussion about isolation level."]]],
+ ["Distributed systems", [
+ [0,0,"Distributed font files","Replace font files distributed across operating systems."],
+ [2,1,"Leader election loses quorum","Fix the election timeout after a cluster node disconnects from the network."],
+ [0,0,"Supported systems","Add a browser support matrix."],
+ [2,1,"Distributed systems replication lag","Expected result: replicas catch up after a network partition."],
+ [0,0,"Distributed licenses","Change the copyright footer."],
+ [1,0,"Consensus roadmap","Needs decision on Raft."]]],
+ ["Operating systems", [
+ [0,0,"Operating the dashboard","Change the design systems palette."],
+ [2,1,"Operating systems scheduler bug","Fix the process scheduler wakeup after a blocked read completes."],
+ [0,0,"Kernel method for classification","Add a Gaussian kernel to the training model."],
+ [2,1,"Kernel page fault on mmap","Steps to reproduce: map and read a protected page. Expected behavior: signal the process."],
+ [0,0,"Systems engineering glossary","Update glossary."],
+ [1,0,"Operating systems umbrella","Open questions about syscall compatibility."]]],
+ ["Beginner issues in React", [
+ [0,0,"React to keyboard input","Connect keypress to a desktop widget."],
+ [2,1,"React checkbox loses focus","Steps to reproduce: tab twice after clicking. Expected result: stay on checkbox."],
+ [0,0,"Release checklist","Bump the package version."],
+ [2,1,"React form validation","Add a test for the required field when the form is submitted."],
+ [0,0,"React plug-in architecture","Implement a new architecture.", "advanced"],
+ [1,0,"React roadmap","Awaiting decision on migration."]]],
+ ["Recommend issues for me", [
+ [0,0,"Update fonts","Change typography."],
+ [2,1,"Fix Python timeout","Add a test for cancellation of Python subprocesses during shutdown."],
+ [0,0,"Rust error reporting","Make panic messages shorter."],
+ [2,1,"React settings panel","Expected behavior: preserve form values after a failed save."],
+ [0,0,"CSS layout","Adjust header."],
+ [1,0,"Python roadmap","Needs discussion."]]],
+ ["Compiler backend", [
+ [0,0,"Backend API retries","Fix retry logic in the HTTP service."],
+ [2,1,"Compiler backend emits invalid bytecode","Steps to reproduce: compile a loop with early return. Expected behavior: emit a jump."],
+ [0,0,"Compiler manual typo","Correct the grammar."],
+ [2,1,"Compiler backend register allocation","Fix register reuse during spilling in the optimization pass."],
+ [0,0,"Backend maintenance","Clean the database."],
+ [1,0,"Compiler backend roadmap","Awaiting decision on target support."]]]
+]

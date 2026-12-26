@@ -193,7 +193,7 @@ def hybrid_search(
             count("sql")
             rows = cur.execute(
                 f"""SELECT i.id,i.github_id,i.repo_full_name,i.issue_number,i.title,i.body,i.labels,i.last_synced_at,
-            i.comment_count,i.maintainer_replied,i.created_at,i.updated_at,r.primary_language,r.stars,
+            i.comment_count,i.has_linked_pr,i.maintainer_replied,i.created_at,i.updated_at,r.primary_language,r.stars,
             coalesce(1-({embedding} <=> %(ref)s::vector),0) profile_similarity"""
                 + vector_source
                 + " AND i.id=ANY(%(ids)s)",
