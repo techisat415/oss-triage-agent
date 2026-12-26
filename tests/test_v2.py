@@ -71,3 +71,22 @@ class Skills(unittest.TestCase):
             self.assertEqual(len(select(clusters(data,items),"recommend")),2)
             e.return_value.encode.assert_called_once()
             self.assertFalse(select([],"backend"))
+
+def available():
+    n=node()
+    r=n.pop("repository")
+    n.update(locked=False,url="issue")
+    n["timelineItems"]["pageInfo"]=dict(hasPreviousPage=False)
+    return dict(r,issue=n,defaultBranchRef=dict(target=dict(oid="a"*40)))
+class Verify(unittest.TestCase):
+    def test_blockers(self):
+        from src.agent.verification import verify,Selection
+        from unittest.mock import Mock
+        s=Selection(repo_full_name="outside/new",issue_number=7)
+        for field,val in [("state","CLOSED"),("assignees",dict(nodes=[1])),("body","I'm working on this"),("body","No AI contributions"),("timelineItems",dict(nodes=[dict(source=dict(state="OPEN"))],pageInfo=dict(hasPreviousPage=False))),("state","OPEN")]:
+            r=available()
+            r["issue"][field]=val
+            api=Mock()
+            api.request.side_effect=[dict(repository=r),dict(files=dict(contributing=None))]
+            self.assertEqual(verify(api,s)[0].status,"verified_actionable" if val=="OPEN" else "blocked")
+            self.assertEqual(verify(api,s)[0].status,"unverified")
