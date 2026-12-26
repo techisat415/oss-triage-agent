@@ -52,7 +52,19 @@ ALTER TABLE issues ADD COLUMN IF NOT EXISTS assignees text[] DEFAULT '{}',
  ADD COLUMN IF NOT EXISTS search_tsv tsvector GENERATED ALWAYS AS (
  setweight(to_tsvector('english', coalesce(title,'')), 'A') ||
  setweight(to_tsvector('english', coalesce(body,'')), 'B')) STORED;
-CREATE INDEX IF NOT EXISTS idx_v2_search_tsv ON issues USING gin(search_tsv);
+DO $$
+BEGIN
+ IF NOT EXISTS (
+   SELECT 1 FROM pg_index i
+   JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0]
+   JOIN pg_class c ON c.oid=i.indexrelid
+   JOIN pg_am am ON am.oid=c.relam
+   WHERE i.indrelid='issues'::regclass AND a.attname='search_tsv'
+     AND am.amname='gin' AND i.indisvalid AND i.indpred IS NULL
+ ) THEN
+   CREATE INDEX idx_v2_search_tsv ON issues USING gin(search_tsv);
+ END IF;
+END $$;
 
 ALTER TABLE issues ADD COLUMN IF NOT EXISTS terms jsonb,
  ADD COLUMN IF NOT EXISTS doc_len integer;

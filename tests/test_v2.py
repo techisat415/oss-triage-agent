@@ -537,3 +537,17 @@ class Cursor(unittest.TestCase):
             args = [x.kwargs["json"]["variables"] for x in post.call_args_list]
             self.assertEqual([x["cursor"] for x in args], [None, "next", None])
             self.assertTrue(args[-1]["since"])
+
+
+class TierDiscovery(unittest.TestCase):
+    def test_any(self):
+        from src.ingestion.discovery import discover_and_register_repos
+
+        with (
+            patch("src.ingestion.discovery.httpx.Client") as client,
+            patch("src.ingestion.discovery.psycopg.connect"),
+        ):
+            post = client.return_value.__enter__.return_value.post
+            post.return_value.json.return_value = {"data": {"search": {"nodes": []}}}
+            discover_and_register_repos(["Python"], tiers=["any"])
+            self.assertEqual(post.call_count, 3)

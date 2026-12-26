@@ -37,7 +37,10 @@ def discover_and_register_repos(
 ) -> list[tuple[str, str]]:
     """Discovers active open-source repositories across star tiers and registers them in Postgres."""
     target_langs = languages or ["Go", "Python", "Rust", "TypeScript", "C++"]
-    target_tiers = [t for t in (tiers or ["small", "medium", "large"]) if t in REPO_SIZE_TIERS]
+    if not tiers or "any" in tiers:
+        target_tiers = list(REPO_SIZE_TIERS)
+    else:
+        target_tiers = [t for t in tiers if t in REPO_SIZE_TIERS]
     since_date = (datetime.now(timezone.utc) - timedelta(days=14)).strftime("%Y-%m-%d")
     headers = {"Authorization": f"Bearer {settings.github_token}"}
     discovered: list[tuple[str, str]] = []
