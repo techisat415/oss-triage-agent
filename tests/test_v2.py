@@ -31,3 +31,16 @@ class Database(unittest.TestCase):
         self.assertEqual(self.c.execute("select state,assignees from issues").fetchall(),[("CLOSED",["dev"])])
         self.embed.return_value.encode.assert_called_once()
         self.assertEqual(ChatRequest(message="test",repo_size="any").repo_size,"any")
+
+class Discovery(unittest.TestCase):
+    def test_live(self):
+        from src.ingestion.live import Github,plan_search,discover
+        p=plan_search("asyncio",["redis"],repo_size="any")
+        api=Github()
+        with patch.object(api,"request",return_value={"search":{"nodes":[node()]}}):
+            self.assertEqual(discover(api,p,0),[node()])
+            p.repo_size="large"
+            self.assertFalse(discover(api,p,0))
+        with patch.object(api,"request",side_effect=TimeoutError):
+            self.assertFalse(discover(api,p,0))
+            self.assertTrue(api.errors)
