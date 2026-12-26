@@ -6,3 +6,6 @@ __pycache__/
 .coverage
 ds_modeling/artifacts/*
 !ds_modeling/artifacts/.gitkeep
+IMPLEMENTATION_PLAN.md
+.DS_Store
+.venv-old/

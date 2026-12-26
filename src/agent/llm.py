@@ -1,12 +1,20 @@
 from __future__ import annotations
-from google import genai
-from google.genai import types, errors
-from src.config import settings
 
-CANDIDATE_MODELS = list(dict.fromkeys([
-    settings.llm_model,
-    settings.fallback_llm_model,
-]))
+from google import genai
+from google.genai import errors, types
+
+from src.config import settings
+from src.performance import measured
+
+CANDIDATE_MODELS = list(
+    dict.fromkeys(
+        [
+            settings.llm_model,
+            settings.fallback_llm_model,
+        ]
+    )
+)
+
 
 def get_gemini_client() -> genai.Client:
     return genai.Client(
@@ -14,6 +22,8 @@ def get_gemini_client() -> genai.Client:
         http_options=types.HttpOptions(timeout=25_000),  # 25s max per API call
     )
 
+
+@measured("llm_generation")
 def generate_with_fallback(
     client: genai.Client,
     contents,

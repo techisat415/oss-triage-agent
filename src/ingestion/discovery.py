@@ -4,7 +4,7 @@ import httpx
 import psycopg
 
 from src.config import settings
-from src.ingestion.sync_worker import sync_repo
+from src.ingestion.jobs import submit as sync_repo
 
 REPO_SEARCH_QUERY = """
 query DiscoverActiveRepos($searchQuery: String!, $first: Int!) {
@@ -24,7 +24,7 @@ query DiscoverActiveRepos($searchQuery: String!, $first: Int!) {
 """
 
 REPO_SIZE_TIERS = {
-    "small": (100, 1500),
+    "small": (0, 1499),
     "medium": (1500, 15000),
     "large": (15001, None),
 }
@@ -37,7 +37,10 @@ def discover_and_register_repos(
 ) -> list[tuple[str, str]]:
     """Discovers active open-source repositories across star tiers and registers them in Postgres."""
     target_langs = languages or ["Go", "Python", "Rust", "TypeScript", "C++"]
-    target_tiers = [t for t in (tiers or ["small", "medium", "large"]) if t in REPO_SIZE_TIERS]
+    if not tiers or "any" in tiers:
+        target_tiers = list(REPO_SIZE_TIERS)
+    else:
+        target_tiers = [t for t in tiers if t in REPO_SIZE_TIERS]
     since_date = (datetime.now(timezone.utc) - timedelta(days=14)).strftime("%Y-%m-%d")
     headers = {"Authorization": f"Bearer {settings.github_token}"}
     discovered: list[tuple[str, str]] = []
@@ -46,7 +49,7 @@ def discover_and_register_repos(
         for lang in target_langs:
             for tier in target_tiers:
                 min_s, max_s = REPO_SIZE_TIERS[tier]
-                star_filter = f"stars:{min_s}..{max_s}" if max_s else f"stars:>{min_s}"
+                star_filter = f"stars:{min_s}..{max_s}" if max_s else f"stars:>={min_s}"
                 q = f"language:{lang} {star_filter} pushed:>{since_date} is:public archived:false sort:updated-desc"
 
                 resp = client.post(

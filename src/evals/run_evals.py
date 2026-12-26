@@ -48,7 +48,7 @@ def run_retrieval_ablation(
             "doc_text": doc_text,
         })
 
-    doc_embeddings = embedder.encode([c["doc_text"] for c in corpus], normalize_embeddings=True)
+    doc_embeddings = embedder.encode_documents([c["doc_text"] for c in corpus])
 
     metrics = {
         "BM25_Only": {"recall@10": [], "ndcg@10": []},
@@ -64,10 +64,7 @@ def run_retrieval_ablation(
         query_text = f"{s['repo_full_name']} {' '.join(s['contributor_languages'])} {prior_context}"
         query_tokens = tokenize(query_text)
 
-        q_vec = embedder.encode(
-            f"Represent this sentence for searching relevant passages: {query_text}",
-            normalize_embeddings=True,
-        )
+        q_vec = embedder.encode_query(query_text)
 
         # 1. Lexical / BM25-style overlap score
         bm25_scores = []

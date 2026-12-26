@@ -1,0 +1,47 @@
+
+ALTER TABLE repositories ADD COLUMN IF NOT EXISTS sync_cursor text,
+ ADD COLUMN IF NOT EXISTS sync_since timestamptz,
+ ADD COLUMN IF NOT EXISTS sync_started timestamptz;
+ALTER TABLE issues ADD COLUMN IF NOT EXISTS assignees text[] DEFAULT '{}',
+ ADD COLUMN IF NOT EXISTS last_synced_at timestamptz,
+ ADD COLUMN IF NOT EXISTS last_verified_at timestamptz,
+ ADD COLUMN IF NOT EXISTS embedding_version text,
+ ADD COLUMN IF NOT EXISTS search_tsv tsvector GENERATED ALWAYS AS (
+ setweight(to_tsvector('english', coalesce(title,'')), 'A') ||
+ setweight(to_tsvector('english', coalesce(body,'')), 'B')) STORED;
+DO $$
+BEGIN
+ IF NOT EXISTS (
+   SELECT 1 FROM pg_index i
+   JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0]
+   JOIN pg_class c ON c.oid=i.indexrelid
+   JOIN pg_am am ON am.oid=c.relam
+   WHERE i.indrelid='issues'::regclass AND a.attname='search_tsv'
+     AND am.amname='gin' AND i.indisvalid AND i.indpred IS NULL
+ ) THEN
+   CREATE INDEX idx_v2_search_tsv ON issues USING gin(search_tsv);
+ END IF;
+END $$;
+
+ALTER TABLE issues ADD COLUMN IF NOT EXISTS terms jsonb,
+ ADD COLUMN IF NOT EXISTS doc_len integer;
+CREATE OR REPLACE FUNCTION issue_terms() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE doc text;
+BEGIN
+ IF TG_OP='UPDATE' AND old.terms IS NOT NULL AND
+   (old.title, old.labels, old.repo_full_name, old.body) IS NOT DISTINCT FROM
+   (new.title, new.labels, new.repo_full_name, new.body) THEN
+   RETURN new;
+ END IF;
+ doc := repeat(new.title || ' ',3) || coalesce(array_to_string(new.labels,' '),'') || ' ' ||
+        new.repo_full_name || ' ' || coalesce(new.body,'');
+ SELECT coalesce(jsonb_object_agg(term,tf),'{}'),coalesce(sum(tf),0)
+ INTO new.terms,new.doc_len FROM (
+ SELECT lower(m[1]) term,count(*) tf FROM regexp_matches(doc,'([[:alnum:]_]+([.+#/-]+[[:alnum:]_]+)*[+#]*)','g') m
+ GROUP BY 1) t;
+ RETURN new;
+END $$;
+CREATE OR REPLACE TRIGGER lexical BEFORE INSERT OR UPDATE OF title,labels,body,repo_full_name ON issues
+ FOR EACH ROW EXECUTE FUNCTION issue_terms();
+UPDATE issues SET title=title WHERE terms IS NULL;
+CREATE INDEX IF NOT EXISTS issue_terms_gin ON issues USING gin(terms);

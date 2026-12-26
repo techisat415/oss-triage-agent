@@ -1,19 +1,19 @@
 from __future__ import annotations
-import hashlib
-import httpx
-import psycopg
-from pgvector.psycopg import register_vector
-from src.config import settings
-from src.retrieval.hybrid_search import get_embedder
 
-GRAPHQL_QUERY = """
-query FetchRepoIssues($owner: String!, $name: String!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    stargazerCount
-    primaryLanguage { name }
-    issues(first: 50, after: $cursor, states: [OPEN], orderBy: {field: UPDATED_AT, direction: DESC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
+import hashlib
+from contextlib import nullcontext
+from datetime import datetime, timezone
+
+from psycopg.types.json import Jsonb
+
+from src.database import connection
+from src.embeddings import Unavailable, identity
+from src.performance import count, measured, stage
+from src.retrieval.hybrid_search import get_embedder
+from src.vector_store import issue_sql, save_issues
+
+FIELDS = """
+assignees(first:50){nodes{login}}
         id
         number
         title
@@ -36,22 +36,34 @@ query FetchRepoIssues($owner: String!, $name: String!, $cursor: String) {
             }
           }
         }
-      }
-    }
-  }
-}
 """
+REPO = "nameWithOwner stargazerCount primaryLanguage{name} isPrivate isArchived"
+GRAPHQL_QUERY = (
+    """
+query($owner:String!, $name:String!, $cursor:String, $since:DateTime){
+ repository(owner:$owner,name:$name){
+ """
+    + REPO
+    + """
+ issues(first:50,states:[OPEN,CLOSED],after:$cursor,filterBy:{since:$since},orderBy:{field:UPDATED_AT,direction:ASC}){
+ pageInfo{hasNextPage endCursor} nodes{
+ """
+    + FIELDS
+    + "}}}}"
+)
 
 
-def compute_hash(title: str, body: str, comment_count: int, state: str, has_linked_pr: bool) -> str:
-    payload = f"{title}|{body or ''}|{comment_count}|{state}|{has_linked_pr}".encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+def document(repo, n):
+    labels = sorted(l["name"] for l in n["labels"]["nodes"])
+    return (
+        f"[{repo}] {n['title']} Labels: {', '.join(labels)} {(n['body'] or '')[:2000]}"
+    )
 
 
 def detect_linked_pr(timeline_nodes: list[dict]) -> bool:
     for node in timeline_nodes:
         pr = node.get("source") or node.get("subject") or {}
-        if pr.get("state") == "OPEN" or pr.get("merged") is True:
+        if pr.get("state") == "OPEN":
             return True
     return False
 
@@ -61,109 +73,224 @@ def detect_maintainer_reply(comment_nodes: list[dict]) -> bool:
     return any(c.get("authorAssociation") in maintainer_roles for c in comment_nodes)
 
 
-def sync_repo(owner: str, name: str, max_pages: int = 2) -> None:
-    full_name = f"{owner}/{name}"
-    headers = {"Authorization": f"Bearer {settings.github_token}"}
-    embedder = get_embedder()
+def noop(*a, **kw):
+    pass
 
-    with psycopg.connect(settings.database_url) as conn:
-        register_vector(conn)
-        cursor = None
-        inserted, updated, skipped = 0, 0, 0
 
-        for _ in range(max_pages):
-            resp = httpx.post(
-                "https://api.github.com/graphql",
-                headers=headers,
-                json={"query": GRAPHQL_QUERY, "variables": {"owner": owner, "name": name, "cursor": cursor}},
-                timeout=30.0,
+@measured("ingestion")
+def index_nodes(
+    conn, nodes: list[dict], progress=noop, background=False, diagnostics=None
+):
+    def db():
+        return nullcontext(conn) if conn is not None else connection(background)
+
+    unique = {n["id"]: n for n in nodes if not n["repository"]["isPrivate"]}
+    if not unique:
+        return 0
+    progress("checking changes")
+    with db() as c:
+        count("sql")
+        join, expr, params = issue_sql()
+        rows = c.execute(
+            f"""SELECT i.github_id,i.content_hash,%(model)s::text,{expr} IS NOT NULL,
+        i.updated_at,i.state,i.assignees,i.labels,i.comment_count,i.repo_full_name,i.issue_number,i.has_linked_pr,i.maintainer_replied
+        FROM issues i {join} WHERE i.github_id=ANY(%(ids)s)""",
+            dict(params, ids=list(unique)),
+        ).fetchall()
+    old = {r[0]: r[1:] for r in rows}
+    docs = {k: document(n["repository"]["nameWithOwner"], n) for k, n in unique.items()}
+    hashes = {k: hashlib.sha256(d.encode()).hexdigest() for k, d in docs.items()}
+    changed = []
+    pending = []
+    repos = {}
+    for k, n in sorted(unique.items()):
+        r = n["repository"]
+        full = r["nameWithOwner"]
+        repos[full] = dict(
+            full_name=full,
+            stars=r["stargazerCount"],
+            primary_language=(r["primaryLanguage"] or {}).get("name"),
+        )
+        prior = old.get(k)
+        stamp = datetime.fromisoformat(n["updatedAt"].replace("Z", "+00:00"))
+        if not stamp.tzinfo:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        valid = prior and prior[:3] == (hashes[k], identity(), True)
+        if prior and prior[3] > stamp:
+            continue
+        values = dict(
+            github_id=k,
+            repo_full_name=full,
+            issue_number=n["number"],
+            title=n["title"],
+            body=n["body"],
+            labels=[x["name"] for x in n["labels"]["nodes"]],
+            assignees=[x["login"] for x in n["assignees"]["nodes"]],
+            state=n["state"],
+            has_linked_pr=detect_linked_pr(n["timelineItems"]["nodes"]),
+            comment_count=n["comments"]["totalCount"],
+            maintainer_replied=detect_maintainer_reply(n["comments"]["nodes"]),
+            created_at=n["createdAt"],
+            updated_at=n["updatedAt"],
+            content_hash=hashes[k],
+        )
+
+        if (
+            prior
+            and (valid or n["state"] == "CLOSED")
+            and prior[0] == hashes[k]
+            and prior[3:]
+            == (
+                stamp,
+                n["state"],
+                values["assignees"],
+                values["labels"],
+                values["comment_count"],
+                full,
+                n["number"],
+                values["has_linked_pr"],
+                values["maintainer_replied"],
             )
-            resp.raise_for_status()
-            repo_data = (resp.json().get("data") or {}).get("repository")
-            if not repo_data:
-                print(f"[{full_name}] Repository not found or inaccessible.", flush=True)
-                return
-
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO repositories (owner, name, full_name, primary_language, stars, last_synced_at)
-                    VALUES (%s, %s, %s, %s, %s, NOW())
-                    ON CONFLICT (full_name) DO UPDATE
-                    SET stars = EXCLUDED.stars, last_synced_at = NOW()
-                    """,
-                    (owner, name, full_name, (repo_data.get("primaryLanguage") or {}).get("name"), repo_data["stargazerCount"]),
-                )
-
-                issues_conn = repo_data["issues"]
-                nodes = issues_conn["nodes"]
-                if not nodes:
-                    break
-
-                # Fetch existing hashes for this page in one query
-                github_ids = [n["id"] for n in nodes]
-                cur.execute(
-                    "SELECT github_id, content_hash FROM issues WHERE github_id = ANY(%s)",
-                    (github_ids,),
-                )
-                existing_hashes = dict(cur.fetchall())
-
-                to_upsert = []
-                embed_texts = []
-
-                for node in nodes:
-                    labels = [l["name"] for l in node["labels"]["nodes"]]
-                    comment_count = node["comments"]["totalCount"]
-                    has_linked_pr = detect_linked_pr(node["timelineItems"]["nodes"])
-                    maintainer_replied = detect_maintainer_reply(node["comments"]["nodes"])
-                    new_hash = compute_hash(node["title"], node["body"], comment_count, node["state"], has_linked_pr)
-
-                    old_hash = existing_hashes.get(node["id"])
-                    if old_hash == new_hash:
-                        skipped += 1
-                        continue
-
-                    to_upsert.append((node, labels, comment_count, has_linked_pr, maintainer_replied, new_hash, old_hash is not None))
-                    embed_texts.append(f"[{full_name}] {node['title']}\nLabels: {', '.join(labels)}\n{(node['body'] or '')[:2000]}")
-
-                # Batch-encode all changed/new issues at once (~8x faster)
-                if to_upsert:
-                    vectors = embedder.encode(embed_texts, batch_size=32, normalize_embeddings=True).tolist()
-                    for (node, labels, comment_count, has_linked_pr, maintainer_replied, new_hash, is_update), embedding in zip(to_upsert, vectors):
-                        cur.execute(
-                            """
-                            INSERT INTO issues (
-                                github_id, repo_full_name, issue_number, title, body, labels,
-                                state, has_linked_pr, comment_count, maintainer_replied,
-                                content_hash, embedding, created_at, updated_at
-                            )
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                            ON CONFLICT (github_id) DO UPDATE SET
-                                title = EXCLUDED.title,
-                                body = EXCLUDED.body,
-                                labels = EXCLUDED.labels,
-                                state = EXCLUDED.state,
-                                has_linked_pr = EXCLUDED.has_linked_pr,
-                                comment_count = EXCLUDED.comment_count,
-                                maintainer_replied = EXCLUDED.maintainer_replied,
-                                content_hash = EXCLUDED.content_hash,
-                                embedding = EXCLUDED.embedding,
-                                updated_at = EXCLUDED.updated_at
-                            """,
-                            (
-                                node["id"], full_name, node["number"], node["title"], node["body"], labels,
-                                node["state"], has_linked_pr, comment_count, maintainer_replied,
-                                new_hash, embedding, node["createdAt"], node["updatedAt"],
-                            ),
+        ):
+            continue
+        if not valid and n["state"] == "OPEN":
+            changed.append(k)
+        pending.append(values)
+    progress("checked changes", skipped=len(nodes) - len(pending))
+    failed = None
+    vectors = {}
+    if changed:
+        progress("embedding")
+        try:
+            with stage("issue_embedding"):
+                vectors = dict(
+                    zip(
+                        changed,
+                        get_embedder()
+                        .encode_documents(
+                            [docs[k] for k in changed], background=background
                         )
-                        if is_update:
-                            updated += 1
-                        else:
-                            inserted += 1
+                        .tolist(),
+                        strict=True,
+                    )
+                )
+        except Exception as exc:
+            failed = (
+                str(exc) if isinstance(exc, Unavailable) else "embedding_unavailable"
+            )
+        else:
+            progress("embedded", embedded=len(vectors))
+    progress("saving")
+    with db() as c, c.transaction(), stage("bulk_upsert"):
+        # Fail quickly on a conflicting row lock instead of stalling chat.
+        if background:
+            count("sql")
+            c.execute("SET LOCAL lock_timeout = '3s'")
+        count("sql")
+        modified = c.execute(
+            """INSERT INTO repositories(owner,name,full_name,stars,primary_language)
+          SELECT split_part(full_name,'/',1),split_part(full_name,'/',2),full_name,stars,primary_language
+          FROM jsonb_to_recordset(%s) AS r(full_name text,stars integer,primary_language text) ORDER BY full_name
+          ON CONFLICT(full_name) DO UPDATE SET stars=excluded.stars,primary_language=excluded.primary_language
+          WHERE (repositories.stars,repositories.primary_language) IS DISTINCT FROM (excluded.stars,excluded.primary_language)""",
+            (Jsonb(list(repos.values())),),
+        ).rowcount
+        if pending:
+            count("sql")
+            fields = "github_id,repo_full_name,issue_number,title,body,labels,assignees,state,has_linked_pr,comment_count,maintainer_replied,created_at,updated_at,content_hash"
+            updates = ",".join(
+                f"{x}=excluded.{x}" for x in fields.split(",") if x != "github_id"
+            )
+            modified += c.execute(
+                f"""INSERT INTO issues({fields},last_synced_at)
+              SELECT {fields},now()
+              FROM jsonb_populate_recordset(NULL::issues,%s) ORDER BY github_id
+              ON CONFLICT(github_id) DO UPDATE SET {updates},last_synced_at=now(),
+              embedding_version=CASE WHEN issues.content_hash=excluded.content_hash THEN issues.embedding_version END,
+              last_verified_at=CASE WHEN issues.updated_at=excluded.updated_at THEN issues.last_verified_at END
+              WHERE excluded.updated_at>=issues.updated_at""",
+                (Jsonb(pending),),
+            ).rowcount
+        save_issues(
+            c,
+            [
+                dict(
+                    github_id=k,
+                    source_hash=hashes[k],
+                    input_hash=hashes[k],
+                    embedding=str(v),
+                )
+                for k, v in vectors.items()
+            ],
+        )
+    progress("saved", processed=len(pending))
+    if failed and diagnostics is not None:
+        diagnostics["ingestion_embedding_error"] = failed
+    if failed and background:
+        raise EmbeddingFailure(failed)
+    return modified
 
-            conn.commit()
-            if not issues_conn["pageInfo"]["hasNextPage"]:
-                break
-            cursor = issues_conn["pageInfo"]["endCursor"]
 
-    print(f"[{full_name}] Sync complete -> inserted={inserted}, updated={updated}, skipped={skipped}", flush=True)
+class EmbeddingFailure(Exception):
+    pass
+
+
+def sync_repo(owner: str, name: str, max_pages: int = 2, progress=noop):
+    from src.ingestion.live import Github
+
+    api = Github(40, 240)
+    full = f"{owner}/{name}"
+    with connection(True) as c:
+        count("sql")
+        state = c.execute(
+            "SELECT sync_cursor,sync_since,sync_started FROM repositories WHERE full_name=%s",
+            (full,),
+        ).fetchone()
+    cursor, since, started = state or (None, None, None)
+    started = started or datetime.now(timezone.utc)
+    more = False
+    for _ in range(min(max_pages, 20)):
+        progress("fetching issues")
+        with stage("issue_fetch"):
+            r = api.request(
+                "graphql",
+                dict(
+                    owner=owner,
+                    name=name,
+                    cursor=cursor,
+                    since=since.isoformat() if since else None,
+                ),
+                GRAPHQL_QUERY,
+            )["repository"]
+        if not r or r.get("isPrivate"):
+            raise ValueError("Unavailable public repository")
+        page = r["issues"]
+        progress("fetched", fetched=len(page["nodes"]))
+        index_nodes(
+            None, [dict(n, repository=r) for n in page["nodes"]], progress, True
+        )
+        info = page["pageInfo"]
+        more = info["hasNextPage"]
+        cursor = info["endCursor"] if more else None
+        with connection(True) as c:
+            count("sql")
+            c.execute(
+                """INSERT INTO repositories(owner,name,full_name,sync_cursor,sync_since,sync_started,last_synced_at)
+            VALUES(%s,%s,%s,%s,CASE WHEN %s THEN %s::timestamptz ELSE %s::timestamptz-interval '1 minute' END,%s,%s)
+            ON CONFLICT(full_name) DO UPDATE SET sync_cursor=excluded.sync_cursor,sync_since=excluded.sync_since,
+            sync_started=excluded.sync_started,last_synced_at=coalesce(excluded.last_synced_at,repositories.last_synced_at)""",
+                (
+                    owner,
+                    name,
+                    full,
+                    cursor,
+                    more,
+                    since,
+                    started,
+                    started if more else None,
+                    None if more else datetime.now(timezone.utc),
+                ),
+            )
+        if not more:
+            break
+    return more
