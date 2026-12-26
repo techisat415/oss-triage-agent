@@ -28,3 +28,5 @@ The original chat loop trusts model tool ordering, searches only stored issues a
 6. Ten tests passed after adding the missing Python grammar. Parsed deep symbols in eight languages and bounded reads on a 503-file fixture. GraphQL documents parse syntactically.
 
 7. Eleven tests passed including false paths, IDs, symbols, snippets, revisions, ranges and repeated invalid drafts. Commands are derived separately and always unverified.
+
+Integration checks. The original V1 schema accepted the migration twice and retained the fixture issue and hash. Added an independent profile retrieval channel and kept the BM25 and dense weights equal by default.

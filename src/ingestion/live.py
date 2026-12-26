@@ -1,115 +1,275 @@
 from __future__ import annotations
-import re,time,threading
-from datetime import date,timedelta
+
+import re
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Literal,Optional
+from datetime import date, timedelta
+from typing import Literal, Optional
+
 import httpx
-from pydantic import BaseModel,Field
+from pydantic import BaseModel, Field
+
 from src.config import settings
-from src.ingestion.sync_worker import REPO,FIELDS
+from src.ingestion.sync_worker import FIELDS, REPO
 from src.retrieval.hybrid_search import SIZE_BOUNDS
 
-SEARCH="""query($q:String!,$after:String){
+SEARCH = (
+    """query($q:String!,$after:String){
 search(type:ISSUE,query:$q,first:12,after:$after){
 pageInfo{endCursor hasNextPage}
-nodes{... on Issue {repository{"""+REPO+"} "+FIELDS+"}}}}"
-slots=threading.BoundedSemaphore(6)
-cache={}
-lock=threading.Lock()
+nodes{... on Issue {repository{"""
+    + REPO
+    + "} "
+    + FIELDS
+    + "}}}}"
+)
+slots = threading.BoundedSemaphore(6)
+cache = {}
+lock = threading.Lock()
+
 
 class Github:
-    def __init__(self,budget=32,seconds=50):
-        self.remaining=budget
-        self.deadline=time.monotonic()+seconds
-        self.errors=[]
-        self.hits=0
+    def __init__(self, budget=32, seconds=50):
+        self.remaining = budget
+        self.deadline = time.monotonic() + seconds
+        self.errors = []
+        self.hits = 0
+        self.cached_ids = set()
 
-    def request(self,path,params=None,query=None,ttl=0):
-        key=(path,str(params),query)
+    def request(self, path, params=None, query=None, ttl=0):
+        key = (path, str(params), query)
         with lock:
-            if ttl and key in cache and cache[key][0]>time.monotonic():
-                self.hits+=1
-                return cache[key][1]
+            if ttl and key in cache and cache[key][0] > time.monotonic():
+                self.hits += 1
+                result = cache[key][1]
+                if query == SEARCH:
+                    self.cached_ids.update(
+                        n["id"] for n in result["search"]["nodes"] if n
+                    )
+                return result
         for attempt in range(3):
-            with slots,lock:
-                if self.remaining<=0 or time.monotonic()>self.deadline: raise TimeoutError()
-                self.remaining-=1
+            with lock:
+                if self.remaining <= 0 or time.monotonic() > self.deadline:
+                    raise TimeoutError()
+                self.remaining -= 1
+            retry = 0
             try:
                 with slots:
-                    r=httpx.request("POST" if query else "GET","https://api.github.com/"+path,
-                      headers={"Authorization":"Bearer "+settings.github_token},
-                      params=None if query else params,json=dict(query=query,variables=params) if query else None,timeout=8)
-                if r.headers.get("x-ratelimit-remaining")=="0":
-                    self.remaining=0
-                if r.status_code==404 and path.endswith("/community/profile"): return None
-                if r.status_code<500 and r.status_code!=429: break
-                if int(r.headers.get("retry-after","0"))>2: break
+                    r = httpx.request(
+                        "POST" if query else "GET",
+                        "https://api.github.com/" + path,
+                        headers={"Authorization": "Bearer " + settings.github_token},
+                        params=None if query else params,
+                        json=dict(query=query, variables=params) if query else None,
+                        timeout=8,
+                    )
+                if r.headers.get("x-ratelimit-remaining") == "0":
+                    self.remaining = 0
+                if r.status_code == 404 and path.endswith("/community/profile"):
+                    return None
+                if r.status_code < 500 and r.status_code != 429:
+                    break
+                retry = int(r.headers.get("retry-after", "0"))
+                if retry > 2:
+                    break
             except httpx.TransportError:
-                if attempt==2: raise
-            time.sleep(.3*2**attempt)
+                if attempt == 2:
+                    raise
+            time.sleep(max(retry, 0.3 * 2**attempt))
         r.raise_for_status()
-        data=r.json()
+        data = r.json()
         if query:
-            if data.get("errors"): raise ValueError("Incomplete GitHub response")
-            data=data["data"]
+            if data.get("errors"):
+                raise ValueError("Incomplete GitHub response")
+            data = data["data"]
         if ttl:
             with lock:
-                if len(cache)>=128: cache.pop(next(iter(cache)))
-                cache[key]=(time.monotonic()+ttl,data)
+                if len(cache) >= 128:
+                    cache.pop(next(iter(cache)))
+                cache[key] = (time.monotonic() + ttl, data)
         return data
 
+
 class SearchPlan(BaseModel):
-    intent:str=Field(min_length=1,max_length=2000)
-    required:list[str]=[]
-    preferred:list[str]=[]
-    domains:list[str]=[]
-    related:list[str]=[]
-    excluded:list[str]=[]
-    repo_size:Literal["small","medium","large","any"]="any"
-    repo:Optional[str]=Field(None,pattern=r"^[\w.-]+/[\w.-]+$")
-    language:Optional[str]=Field(None,pattern=r"^[\w+#.-]+$")
-    difficulty:Literal["beginner","advanced","any"]="any"
-    queries:list[str]=[]
+    intent: str = Field(min_length=1, max_length=2000)
+    required: list[str] = []
+    preferred: list[str] = []
+    domains: list[str] = []
+    related: list[str] = []
+    excluded: list[str] = []
+    repo_size: Literal["small", "medium", "large", "any"] = "any"
+    repo: Optional[str] = Field(None, pattern=r"^[\w.-]+/[\w.-]+$")
+    language: Optional[str] = Field(None, pattern=r"^[\w+#.-]+$")
+    difficulty: Literal["beginner", "advanced", "any"] = "any"
+    queries: list[str] = []
+
 
 def terms(text):
-    return [x for x in re.findall(r"[\w][\w.+#-]*",text.lower()) if x not in
-    "a an the any help me find recommend issues issue for in on my with good first some i want to fix looking repos repository bugs bug and or".split()]
+    return [
+        x
+        for x in re.findall(r"[\w][\w.+#-]*", text.lower())
+        if x
+        not in "a an the any help me find recommend issues issue beginner advanced challenging profile matching actionable suggest top 3 for in on my with good first some i want to fix looking repos repository bugs bug and or".split()
+    ]
 
-def plan_search(intent,skills=(),**kwargs):
-    p=SearchPlan(intent=intent,preferred=list(skills),**kwargs)
-    p.domains=terms(intent)[:8]
-    if "beginner" in intent.lower() or "good first" in intent.lower(): p.difficulty="beginner"
-    elif re.search("advanced|challenging",intent,re.I): p.difficulty="advanced"
-    p.related=[v for k,v in {"async":"concurrency","redis":"pooling","fastapi":"dependency","backend":"performance","react":"hooks"}.items() if k in (intent+" "+" ".join(skills)).lower()]
-    base="is:issue is:open is:public archived:false no:assignee"
-    if p.repo: base+=" repo:"+p.repo
-    if p.language: base+=" language:"+p.language
-    label='label:"good first issue"' if p.difficulty=="beginner" else ('label:bug' if p.difficulty=="advanced" else 'label:"help wanted"')
-    fresh=f"updated:>{date.today()-timedelta(days=180)}"
-    keys=list(dict.fromkeys(p.domains+terms(" ".join(skills))+p.related))
-    focus=" ".join(keys[:2])
-    variants=[focus+" "+fresh,(keys or [""])[0]+" "+label,*keys[:6],*p.related] if keys else [label+" "+fresh,"label:bug "+fresh]
-    p.queries=list(dict.fromkeys(f"{base} {v}".strip() for v in variants if len(base)+len(v)<245))
+
+def plan_search(intent, skills=(), **kwargs):
+    p = SearchPlan(intent=intent, preferred=list(skills), **kwargs)
+    p.domains = terms(intent)[:8]
+    if p.difficulty != "any":
+        pass
+    elif "beginner" in intent.lower() or "good first" in intent.lower():
+        p.difficulty = "beginner"
+    elif re.search("advanced|challenging", intent, re.I):
+        p.difficulty = "advanced"
+    p.related = [
+        v
+        for k, v in {
+            "async": "concurrency",
+            "redis": "pooling",
+            "fastapi": "dependency",
+            "backend": "performance",
+            "react": "hooks",
+        }.items()
+        if k in (intent + " " + " ".join(skills)).lower()
+    ]
+    if len(p.domains) >= 7:
+        refine(p)
+    base = "is:issue is:open is:public archived:false no:assignee"
+    if p.repo:
+        base += " repo:" + p.repo
+    if p.language:
+        base += " language:" + p.language
+    label = (
+        'label:"good first issue"'
+        if p.difficulty == "beginner"
+        else ("label:bug" if p.difficulty == "advanced" else 'label:"help wanted"')
+    )
+    fresh = f"updated:>{date.today() - timedelta(days=180)}"
+    keys = list(
+        dict.fromkeys(
+            terms(" ".join(p.required))
+            + p.domains
+            + terms(" ".join(skills))
+            + p.related
+        )
+    )
+    focus = " ".join(keys[:2])
+    variants = (
+        [focus + " " + fresh, (keys or [""])[0] + " " + label, *keys[:6], *p.related]
+        if keys
+        else [label + " " + fresh, "label:bug " + fresh]
+    )
+    p.queries = list(
+        dict.fromkeys(
+            f"{base} {v}".strip()
+            for v in variants
+            if len(base) + len(v) < 245
+            and not set(terms(v)).intersection(map(str.lower, p.excluded))
+        )
+    )
     return p
 
-def fits(stars,size):
-    lo,hi=SIZE_BOUNDS[size]
-    return (lo is None or stars>=lo) and (hi is None or stars<=hi)
 
-def discover(api:Github,p:SearchPlan,round_no:int):
+def fits(stars, size):
+    lo, hi = SIZE_BOUNDS[size]
+    return (lo is None or stars >= lo) and (hi is None or stars <= hi)
+
+
+def discover(api: Github, p: SearchPlan, round_no: int):
     def fetch(q):
         try:
-            args=dict(q=q,after=None)
-            result=api.request("graphql",args,SEARCH,60)["search"]
+            if (
+                len(q) > 256
+                or not q.startswith("is:issue is:open ")
+                or "is:public" not in q
+                or any(ord(c) < 32 for c in q)
+            ):
+                raise ValueError("Invalid issue search")
+            args = dict(q=q, after=None)
+            result = api.request("graphql", args, SEARCH, 60)["search"]
             if round_no and q in p.queries[:3]:
-                if not result["pageInfo"]["hasNextPage"]: return []
-                args["after"]=result["pageInfo"]["endCursor"]
-                result=api.request("graphql",args,SEARCH,60)["search"]
-            return [n for n in result["nodes"] if n and not n["repository"]["isArchived"] and
-              not n["repository"]["isPrivate"] and fits(n["repository"]["stargazerCount"],p.repo_size)]
+                if not result["pageInfo"]["hasNextPage"]:
+                    return []
+                args["after"] = result["pageInfo"]["endCursor"]
+                result = api.request("graphql", args, SEARCH, 60)["search"]
+            return [
+                n
+                for n in result["nodes"]
+                if n
+                and not n["repository"]["isArchived"]
+                and not n["repository"]["isPrivate"]
+                and fits(n["repository"]["stargazerCount"], p.repo_size)
+            ]
         except Exception as e:
             api.errors.append(type(e).__name__)
             return []
-    qs=p.queries[:3] if not round_no else p.queries[3:6]+p.queries[:1]
+
+    qs = (
+        p.queries[:3]
+        if not round_no
+        else repository_queries(api, p) + p.queries[3:6] + p.queries[:1]
+    )
     with ThreadPoolExecutor(3) as pool:
-        return list({n["id"]:n for batch in pool.map(fetch,qs) for n in batch}.values())
+        return list(
+            {n["id"]: n for batch in pool.map(fetch, qs) for n in batch}.values()
+        )
+
+
+def repository_queries(api, p):
+    """Discover active projects before searching their issues."""
+    if p.repo:
+        return []
+    from src.ingestion.discovery import REPO_SEARCH_QUERY
+
+    key = terms(" ".join(p.preferred)) or p.domains
+    if not key and not p.language:
+        return []
+    lo, hi = SIZE_BOUNDS[p.repo_size]
+    size = f"stars:{lo}..{hi}" if hi else (f"stars:>={lo}" if lo else "")
+    subject = "language:" + p.language if p.language else key[0]
+    q = f"{subject} {size} pushed:>{date.today() - timedelta(days=60)} archived:false is:public"
+    try:
+        rows = api.request(
+            "graphql", dict(searchQuery=q, first=2), REPO_SEARCH_QUERY, 90
+        )["search"]["nodes"]
+        return [
+            "is:issue is:open no:assignee is:public repo:"
+            + r["nameWithOwner"]
+            + " "
+            + " ".join(p.domains[:1])
+            for r in rows
+            if r and not r["isArchived"]
+        ]
+    except Exception as e:
+        api.errors.append(type(e).__name__)
+        return []
+
+
+class Expansion(BaseModel):
+    domains: list[str] = Field(max_length=4)
+    related: list[str] = Field(max_length=4)
+
+
+def refine(p):
+    from google.genai import types
+
+    from src.agent.llm import generate_with_fallback, get_gemini_client
+
+    try:
+        response = generate_with_fallback(
+            get_gemini_client(),
+            p.intent,
+            types.GenerateContentConfig(
+                system_instruction="Extract related technical terms and domains for GitHub search. Supply individual keywords only.",
+                response_mime_type="application/json",
+                response_schema=Expansion,
+                max_output_tokens=300,
+            ),
+        )
+        x = Expansion.model_validate_json(response.text)
+        p.domains = terms(" ".join(x.domains))[:4] or p.domains
+        p.related += terms(" ".join(x.related))[:4]
+    except Exception:
+        pass

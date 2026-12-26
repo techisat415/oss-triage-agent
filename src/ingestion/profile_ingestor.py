@@ -1,6 +1,8 @@
 from __future__ import annotations
+
 import json
 from collections import Counter
+
 import httpx
 import psycopg
 import redis
@@ -9,7 +11,12 @@ from pgvector.psycopg import register_vector
 from src.config import settings
 from src.retrieval.hybrid_search import get_embedder
 
-redis_client = redis.from_url(settings.redis_url, decode_responses=True)
+redis_client = redis.from_url(
+    settings.redis_url,
+    decode_responses=True,
+    socket_connect_timeout=1,
+    socket_timeout=1,
+)
 
 USER_PROFILE_QUERY = """
 query FetchDeveloperGitHubProfile($login: String!) {
@@ -76,7 +83,8 @@ def ingest_github_profile(github_username: str) -> dict:
 
     # 1. Analyze owned repositories
     for repo in (user_data.get("repositories") or {}).get("nodes", []):
-        if repo.get("isPrivate"): continue
+        if repo.get("isPrivate"):
+            continue
         lang = (repo.get("primaryLanguage") or {}).get("name")
         if lang:
             lang_counter[lang] += 2
@@ -117,23 +125,32 @@ def ingest_github_profile(github_username: str) -> dict:
     if pr_titles:
         summary_parts.append("Merged PRs: " + "; ".join(pr_titles[:6]))
 
-    preferences_summary = " | ".join(summary_parts) or f"Active in {', '.join(top_skills)}"
+    preferences_summary = (
+        " | ".join(summary_parts) or f"Active in {', '.join(top_skills)}"
+    )
     embed_input = f"Skills: {', '.join(top_skills)}. {preferences_summary}"
 
     embedder = get_embedder()
     profile_vec = embedder.encode(embed_input, normalize_embeddings=True).tolist()
 
     from src.ingestion.skills import clusters
+
     with psycopg.connect(settings.database_url) as conn:
-        old=conn.execute("SELECT preferences_json FROM developer_profiles WHERE username=%s",(github_username,)).fetchone()
+        old = conn.execute(
+            "SELECT preferences_json FROM developer_profiles WHERE username=%s",
+            (github_username,),
+        ).fetchone()
     prefs_obj = {
-        "clusters": clusters(user_data,old[0].get("clusters",[]) if old else []),
-        "interests": [r["nameWithOwner"] for r in user_data["starredRepositories"]["nodes"] if not r["isPrivate"]],
+        "clusters": clusters(user_data, old[0].get("clusters", []) if old else []),
+        "interests": [
+            r["nameWithOwner"]
+            for r in (user_data.get("starredRepositories") or {}).get("nodes", [])
+            if not r["isPrivate"]
+        ],
         "skills": top_skills,
         "summary": preferences_summary,
         "source": "github_auto_ingest",
     }
-    redis_client.setex(f"dev_profile:{github_username}", 86400 * 7, json.dumps(prefs_obj))
 
     with psycopg.connect(settings.database_url) as conn:
         register_vector(conn)
@@ -152,6 +169,12 @@ def ingest_github_profile(github_username: str) -> dict:
             )
         conn.commit()
 
+    try:
+        redis_client.setex(
+            f"dev_profile:{github_username}", 86400 * 7, json.dumps(prefs_obj)
+        )
+    except redis.RedisError:
+        pass
     return {
         "username": github_username,
         "inferred_skills": top_skills,

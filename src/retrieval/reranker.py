@@ -1,25 +1,61 @@
-from datetime import datetime,timezone
 import re
-DEFAULT=dict(query=.4,skill=.2,actionability=.1,clarity=.1,difficulty=.05,friendliness=.08,freshness=.07)
+from datetime import datetime, timezone
 
-def rerank_candidates(candidates:list[dict],top_k=10,max_per_repo=1,weights=None,difficulty="any"):
-    maximum=max((float(c["rrf_score"]) for c in candidates),default=1) or 1
+DEFAULT = dict(
+    query=0.4,
+    skill=0.2,
+    actionability=0.1,
+    clarity=0.1,
+    difficulty=0.05,
+    friendliness=0.08,
+    freshness=0.07,
+)
+
+
+def rerank_candidates(
+    candidates: list[dict], top_k=10, max_per_repo=1, weights=None, difficulty="any"
+):
+    maximum = max((float(c["rrf_score"]) for c in candidates), default=1) or 1
     for c in candidates:
-        labels=set(map(str.lower,c["labels"] or []))
-        body=c["body"] or ""
-        easy="good first issue" in labels
-        hard=bool(labels & {"hard","advanced","complex"})
-        c["estimated_difficulty"]="beginner" if easy else "advanced" if hard else "unknown"
-        age=(datetime.now(timezone.utc)-c.get("updated_at",c["created_at"])).days
-        c["dimensions"]=dict(query=float(c["rrf_score"])/maximum,skill=min(1,max(0,float(c["profile_similarity"] or 0))),
-         actionability=float(bool(labels & {"help wanted","bug","confirmed"})),
-         clarity=sum(bool(re.search(p,body,re.I)) for p in ["repro|steps","expected|acceptance","trace|error|\\.py|\\.ts","test|actual"])/4,
-         difficulty=.5 if difficulty=="any" else float(difficulty==c["estimated_difficulty"]),
-         friendliness=(int(bool(c["maintainer_replied"]))+int(easy or "help wanted" in labels))/2,
-         freshness=1/(1+max(0,age)/90))
-        c["final_score"]=sum(c["dimensions"][k]*v for k,v in (weights or DEFAULT).items())
-    out=[]
-    for c in sorted(candidates,key=lambda c:-c["final_score"]):
-        if sum(x["repo_full_name"]==c["repo_full_name"] for x in out)<max_per_repo:out.append(c)
-        if len(out)>=top_k:break
+        labels = set(map(str.lower, c["labels"] or []))
+        body = c["body"] or ""
+        easy = "good first issue" in labels
+        hard = bool(labels & {"hard", "advanced", "complex"})
+        c["estimated_difficulty"] = (
+            "beginner" if easy else "advanced" if hard else "unknown"
+        )
+        age = (datetime.now(timezone.utc) - c.get("updated_at", c["created_at"])).days
+        c["dimensions"] = dict(
+            query=float(c["rrf_score"]) / maximum,
+            skill=min(1, max(0, float(c["profile_similarity"] or 0))),
+            actionability=float(bool(labels & {"help wanted", "bug", "confirmed"})),
+            clarity=sum(
+                bool(re.search(p, body, re.I))
+                for p in [
+                    "repro|steps",
+                    "expected|acceptance",
+                    "trace|error|\\.py|\\.ts",
+                    "test|actual",
+                ]
+            )
+            / 4,
+            difficulty=0.5
+            if difficulty == "any"
+            else float(difficulty == c["estimated_difficulty"]),
+            friendliness=(
+                int(bool(c["maintainer_replied"]))
+                + int(easy or "help wanted" in labels)
+            )
+            / 2,
+            freshness=1 / (1 + max(0, age) / 90),
+        )
+        c["final_score"] = sum(
+            c["dimensions"][k] * v for k, v in (weights or DEFAULT).items()
+        )
+    out = []
+    for c in sorted(candidates, key=lambda c: -c["final_score"]):
+        if sum(x["repo_full_name"] == c["repo_full_name"] for x in out) < max_per_repo:
+            out.append(c)
+        if len(out) >= top_k:
+            break
     return out

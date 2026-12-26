@@ -1,10 +1,13 @@
 from __future__ import annotations
+
+import hashlib
 import json
 
 import psycopg
 from pgvector.psycopg import register_vector
 
 from src.config import settings
+from src.ingestion.sync_worker import VERSION, document
 from src.retrieval.hybrid_search import GeminiEmbedder, get_embedder
 
 BATCH_SIZE = 32
@@ -18,7 +21,14 @@ def reembed_issues(conn: psycopg.Connection, embedder: GeminiEmbedder) -> int:
         )
         while rows := read_cur.fetchmany(BATCH_SIZE):
             texts = [
-                f"[{repo_full_name}] {title}\nLabels: {', '.join(labels or [])}\n{(body or '')[:2000]}"
+                document(
+                    repo_full_name,
+                    dict(
+                        title=title,
+                        labels=dict(nodes=[dict(name=x) for x in labels or []]),
+                        body=body,
+                    ),
+                )
                 for _, repo_full_name, title, labels, body in rows
             ]
             vectors = embedder.encode(
@@ -27,8 +37,11 @@ def reembed_issues(conn: psycopg.Connection, embedder: GeminiEmbedder) -> int:
                 normalize_embeddings=True,
             ).tolist()
             update_cur.executemany(
-                "UPDATE issues SET embedding = %s WHERE id = %s",
-                [(vector, row[0]) for row, vector in zip(rows, vectors)],
+                "UPDATE issues SET embedding = %s,embedding_version=%s,content_hash=%s WHERE id = %s",
+                [
+                    (vector, VERSION, hashlib.sha256(text.encode()).hexdigest(), row[0])
+                    for row, vector, text in zip(rows, vectors, texts)
+                ],
             )
             conn.commit()
             total += len(rows)
@@ -48,7 +61,9 @@ def reembed_profiles(conn: psycopg.Connection, embedder: GeminiEmbedder) -> int:
                 if isinstance(preferences, str):
                     preferences = json.loads(preferences)
                 summary = (preferences or {}).get("summary", "")
-                texts.append(f"Skills: {', '.join(skills or [])}. Preferences: {summary}")
+                texts.append(
+                    f"Skills: {', '.join(skills or [])}. Preferences: {summary}"
+                )
 
             vectors = embedder.encode(
                 texts,

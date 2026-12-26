@@ -59,7 +59,12 @@ ALTER TABLE issues ADD COLUMN IF NOT EXISTS terms jsonb,
 CREATE OR REPLACE FUNCTION issue_terms() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE doc text;
 BEGIN
- doc := repeat(new.title || ' ',3) || array_to_string(new.labels,' ') || ' ' ||
+ IF TG_OP='UPDATE' AND old.terms IS NOT NULL AND
+   (old.title, old.labels, old.repo_full_name, old.body) IS NOT DISTINCT FROM
+   (new.title, new.labels, new.repo_full_name, new.body) THEN
+   RETURN new;
+ END IF;
+ doc := repeat(new.title || ' ',3) || coalesce(array_to_string(new.labels,' '),'') || ' ' ||
         new.repo_full_name || ' ' || coalesce(new.body,'');
  SELECT coalesce(jsonb_object_agg(term,tf),'{}'),coalesce(sum(tf),0)
  INTO new.terms,new.doc_len FROM (
