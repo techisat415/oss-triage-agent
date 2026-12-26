@@ -20,6 +20,8 @@ query FetchDeveloperGitHubProfile($login: String!) {
       nodes {
         nameWithOwner
         description
+        isPrivate pushedAt
+        manifest: object(expression:"HEAD:package.json") { ... on Blob { text } }
         primaryLanguage { name }
         repositoryTopics(first: 5) { nodes { topic { name } } }
       }
@@ -27,6 +29,7 @@ query FetchDeveloperGitHubProfile($login: String!) {
     pullRequests(first: 20, states: [MERGED], orderBy: {field: CREATED_AT, direction: DESC}) {
       nodes {
         title
+        url mergedAt
         repository {
           owner { login }
           name
@@ -73,6 +76,7 @@ def ingest_github_profile(github_username: str) -> dict:
 
     # 1. Analyze owned repositories
     for repo in (user_data.get("repositories") or {}).get("nodes", []):
+        if repo.get("isPrivate"): continue
         lang = (repo.get("primaryLanguage") or {}).get("name")
         if lang:
             lang_counter[lang] += 2
@@ -119,7 +123,12 @@ def ingest_github_profile(github_username: str) -> dict:
     embedder = get_embedder()
     profile_vec = embedder.encode(embed_input, normalize_embeddings=True).tolist()
 
+    from src.ingestion.skills import clusters
+    with psycopg.connect(settings.database_url) as conn:
+        old=conn.execute("SELECT preferences_json FROM developer_profiles WHERE username=%s",(github_username,)).fetchone()
     prefs_obj = {
+        "clusters": clusters(user_data,old[0].get("clusters",[]) if old else []),
+        "interests": [r["nameWithOwner"] for r in user_data["starredRepositories"]["nodes"] if not r["isPrivate"]],
         "skills": top_skills,
         "summary": preferences_summary,
         "source": "github_auto_ingest",

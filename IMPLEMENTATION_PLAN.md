@@ -20,3 +20,5 @@ The original chat loop trusts model tool ordering, searches only stored issues a
 2. GraphQL returns repository metadata with each issue. Apply star limits locally since issue search lacks star filtering. Four tests passed.
 
 3. Six tests passed including both SQL channels and FTS baseline. Exact filtered cosine avoids HNSW post-filter loss for small corpora.
+
+4. Seven tests passed. JSONB preserves legacy vectors and caches unchanged project evidence. Manifest extraction starts with package.json.

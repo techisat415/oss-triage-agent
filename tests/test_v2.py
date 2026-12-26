@@ -58,3 +58,16 @@ class Retrieval(Database):
         self.assertFalse(search("asyncio"))
         self.assertIn("fts",search("asyncio",repo_size="small",baseline=True)[0]["channels"])
         self.assertEqual(fuse({"a":[(1,3)],"b":[(2,4)]})[1][1]["rrf_score"],1/61)
+
+class Skills(unittest.TestCase):
+    def test_select(self):
+        from src.ingestion.skills import clusters,select
+        repos=[dict(nameWithOwner=x,primaryLanguage={"name":x},repositoryTopics={"nodes":[]}) for x in ["React","Python"]]
+        with patch("src.ingestion.skills.get_embedder") as e:
+            e.return_value.encode.return_value=np.eye(2)
+            data=dict(repositories=dict(nodes=repos),pullRequests=dict(nodes=[]))
+            items=clusters(data)
+            self.assertEqual(select(items,"python")[0]["vector"],[0.,1.])
+            self.assertEqual(len(select(clusters(data,items),"recommend")),2)
+            e.return_value.encode.assert_called_once()
+            self.assertFalse(select([],"backend"))
