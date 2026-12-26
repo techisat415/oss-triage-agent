@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import List, Optional
 
+import httpx
 import psycopg
 import redis
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
@@ -73,7 +74,17 @@ def onboard_github_profile(
     try:
         result = ingest_github_profile(req.github_username)
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        if "not found" in str(e):
+            raise HTTPException(status_code=404, detail=str(e)) from e
+        raise HTTPException(
+            502, "GitHub returned an incomplete profile. Retry shortly."
+        ) from e
+    except (httpx.HTTPError, TimeoutError) as e:
+        raise HTTPException(
+            502, "GitHub profile request failed. Check API access or retry shortly."
+        ) from e
+    except psycopg.Error as e:
+        raise HTTPException(503, "Could not save the profile. Retry shortly.") from e
 
     queued_repos = []
     discovered_langs = []
@@ -113,7 +124,11 @@ def onboard_github_profile(
         "embedding_error": result.get("embedding_error"),
         "username": result["username"],
         "inferred_skills": result["inferred_skills"],
-        "skill_groups": result.get("skill_groups", {}),
+        "skill_groups": result.get("skill_groups") or result.get("groups", {}),
+        "bio": result.get("bio"),
+        "synced_at": result.get("synced_at"),
+        "projects": result.get("projects", []),
+        "contributions": result.get("contributions", []),
         "interests": result.get("interests", []),
         "warnings": result.get("warnings", []),
         "preferences_summary": result["preferences_summary"],

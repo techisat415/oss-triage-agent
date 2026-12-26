@@ -79,3 +79,50 @@ class Profiles(unittest.TestCase):
             ]
         ]
         self.assertEqual(select(items, "persistence")[0]["domain"], "storage")
+
+    @patch("src.ingestion.skills.persist_profile", return_value=None)
+    @patch("src.ingestion.profile_ingestor.Github")
+    def test_presentation(self, client, save):
+        from fastapi.testclient import TestClient
+        from src.api.main import app
+
+        repo = dict(
+            nameWithOwner="o/project",
+            description="distributed queue",
+            primaryLanguage={"name": "Python"},
+            repositoryTopics={"nodes": []},
+        )
+        user = dict(
+            bio="My bio",
+            repositories={"nodes": [repo]},
+            pullRequests={
+                "nodes": [
+                    dict(
+                        repository=repo,
+                        title="Fix a queue",
+                        url="https://github.com/o/project/pull/1",
+                        mergedAt="2025-01-01",
+                    )
+                ]
+            },
+        )
+        client.return_value.request.return_value = {"user": user}
+        client.return_value.errors = []
+        response = TestClient(app).post(
+            "/profile/github", json={"github_username": "o", "auto_sync_repos": False}
+        )
+        d = response.json()
+        self.assertEqual(d["bio"], "My bio")
+        self.assertIn("Fix a queue", d["preferences_summary"])
+        self.assertEqual(d["projects"][0]["technologies"], ["Python"])
+        self.assertEqual(d["contributions"][0]["repository"], "o/project")
+        self.assertEqual(d["skill_groups"], save.call_args.args[2]["groups"])
+        self.assertEqual(d["skill_groups"]["languages"], ["Python"])
+        self.assertNotIn("manifests", repo)
+
+    @patch("src.ingestion.skills.load_profile")
+    def test_cached_profile(self, load):
+        from src.ingestion.skills import profile
+
+        load.return_value = [["React", "TypeScript"], [], None]
+        self.assertEqual(profile("o", "React"), (["React", "TypeScript"], None))

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections import Counter
+from copy import deepcopy
+from datetime import datetime, timezone
 
 import httpx
 from src.ingestion.live import Github
@@ -139,6 +141,7 @@ def ingest_github_profile(github_username: str) -> dict:
     if not user_data:
         raise ValueError(f"GitHub user '{github_username}' not found.")
 
+    user_data = deepcopy(user_data)
     collect_manifests(user_data, api)
     lang_counter: Counter[str] = Counter()
 
@@ -158,20 +161,29 @@ def ingest_github_profile(github_username: str) -> dict:
 
     # 2. Analyze merged PRs (strongest signal for OSS contribution affinity)
     pr_titles: list[str] = []
+    contributions = []
     for pr in (user_data.get("pullRequests") or {}).get("nodes", []):
         r = pr.get("repository") or {}
-        if r.get("isPrivate"):
+        if not r or r.get("isPrivate"):
             continue
         lang = (r.get("primaryLanguage") or {}).get("name")
         if lang:
             lang_counter[lang] += 3
+        contributions.append(
+            dict(
+                repository=r["nameWithOwner"],
+                title=pr["title"],
+                url=pr["url"],
+                merged_at=pr.get("mergedAt"),
+            )
+        )
         pr_titles.append(f"{r['nameWithOwner']}: {pr['title']}")
         if r.get("stargazerCount", 0) >= 200:
             candidate_repos[r["nameWithOwner"]] = (r["owner"]["login"], r["name"])
 
     # 3. Collect starred public OSS repos for background indexing
     for r in (user_data.get("starredRepositories") or {}).get("nodes", []):
-        if r.get("isPrivate"):
+        if not r or r.get("isPrivate"):
             continue
 
         if r.get("stargazerCount", 0) >= 500:
@@ -201,7 +213,27 @@ def ingest_github_profile(github_username: str) -> dict:
     preferences_summary = (
         " | ".join(summary_parts) or f"Active in {', '.join(top_skills)}"
     )
+    tech_by_repo = {
+        c["id"]: c["technologies"] for c in projects if c["kind"] == "project"
+    }
+    presentation = dict(
+        bio=user_data.get("bio"),
+        synced_at=datetime.now(timezone.utc).isoformat(),
+        projects=[
+            dict(
+                repository=r["nameWithOwner"],
+                description=r.get("description"),
+                technologies=tech_by_repo.get(r["nameWithOwner"], []),
+            )
+            for r in user_data["repositories"]["nodes"]
+            if not r.get("isPrivate")
+        ],
+        contributions=sorted(
+            contributions, key=lambda item: item["merged_at"] or "", reverse=True
+        ),
+    )
     prefs_obj = {
+        **presentation,
         "clusters": projects,
         "groups": groups,
         "interests": [
@@ -216,6 +248,7 @@ def ingest_github_profile(github_username: str) -> dict:
 
     error = persist_profile(github_username, top_skills, prefs_obj)
     return {
+        **presentation,
         "embedding_error": error,
         "skill_groups": groups,
         "interests": prefs_obj["interests"],

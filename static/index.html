@@ -834,12 +834,51 @@
           !$("filters").classList.toggle("closed"),
         );
       };
+      function grouped(profile) {
+        const groups = {
+            languages: [],
+            frameworks: [],
+            technologies: [],
+            domains: [],
+          },
+          seen = new Set();
+        function add(key, s) {
+          if (typeof s !== "string" || !s.trim() || seen.has(s.toLowerCase()))
+            return;
+          seen.add(s.toLowerCase());
+          groups[key].push(s);
+        }
+        for (const data of [profile.skill_groups, profile.groups]) {
+          for (const key of Object.keys(groups))
+            for (const s of data?.[key] || []) add(key, s);
+        }
+        for (const s of [
+          ...(profile.inferred_skills || []),
+          ...(profile.skills || []),
+          ...[...(profile.projects || []), ...(profile.clusters || [])].flatMap(
+            (p) => p.technologies || [],
+          ),
+        ]) {
+          const key =
+            /^(javascript|typescript|python|go|c\+\+|c#|c|java|kotlin|dart|swift|rust|ruby|php|scala|shell|html|css)$/i.test(
+              s,
+            )
+              ? "languages"
+              : /^(react|vue|next\.js|angular|django|express|fastapi|flask|spring|flutter|svelte)$/i.test(
+                    s,
+                  )
+                ? "frameworks"
+                : "technologies";
+          add(key, s);
+        }
+        return groups;
+      }
       let profile = null;
       function showProfile(full = false) {
         const area = $("skills");
         area.replaceChildren();
         for (const [name, items] of Object.entries({
-          ...profile.skill_groups,
+          ...grouped(profile),
           "Starred interests": profile.interests || [],
         })) {
           if (!items.length || (!full && name === "Starred interests"))
@@ -860,7 +899,7 @@
             "quiet",
           ),
         );
-        if (full) area.append(el("p", "small", profile.preferences_summary));
+        if (full && profile.bio) area.append(el("p", "small", profile.bio));
       }
       $("menu").onsubmit = async (e) => {
         e.preventDefault();
