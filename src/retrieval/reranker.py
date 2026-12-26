@@ -14,6 +14,21 @@ DEFAULT = dict(
 )
 
 
+def difficulty_from_labels(labels):
+    tags = {x.lower().replace("-", " ").strip() for x in labels}
+    if tags & {
+        "good first issue",
+        "beginner",
+        "easy",
+        "beginner friendly",
+        "difficulty: easy",
+    }:
+        return "beginner"
+    if tags & {"hard", "advanced", "complex", "difficulty: hard"}:
+        return "advanced"
+    return "unknown"
+
+
 @measured("reranking")
 def rerank_candidates(
     candidates: list[dict], top_k=10, max_per_repo=1, weights=None, difficulty="any"
@@ -22,11 +37,8 @@ def rerank_candidates(
     for c in candidates:
         labels = set(map(str.lower, c["labels"] or []))
         body = c["body"] or ""
-        easy = "good first issue" in labels
-        hard = bool(labels & {"hard", "advanced", "complex"})
-        c["estimated_difficulty"] = (
-            "beginner" if easy else "advanced" if hard else "unknown"
-        )
+        c["estimated_difficulty"] = difficulty_from_labels(labels)
+        easy = c["estimated_difficulty"] == "beginner"
         age = (datetime.now(timezone.utc) - c.get("updated_at", c["created_at"])).days
         c["dimensions"] = dict(
             query=float(c["rrf_score"]) / maximum,

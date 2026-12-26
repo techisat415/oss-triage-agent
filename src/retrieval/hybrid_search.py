@@ -42,7 +42,7 @@ def hybrid_search(
     profile_vec=None,
     language=None,
     repo_full_name=None,
-    repo_size="medium",
+    repo_size="any",
     exclude_repos=None,
     max_age_days=None,
     limit=50,
@@ -81,7 +81,7 @@ def hybrid_search(
         weights = (
             {"bm25": 1.4} if re.search(r"[_/#+]|[a-z][A-Z]", query) else {"dense": 1.2}
         )
-    lo, hi = SIZE_BOUNDS[repo_size]
+    lo, hi = SIZE_BOUNDS["any" if repo_full_name else repo_size]
     args = dict(
         q=query,
         terms=list(dict.fromkeys(tokens(query)))[:64],

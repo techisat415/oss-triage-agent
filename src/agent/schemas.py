@@ -35,7 +35,7 @@ class PatchPlan(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    repo_size: Literal["small", "medium", "large", "any"] = "medium"
+    repo_size: Literal["small", "medium", "large", "any"] = "any"
     username: str = Field(default="default_dev")
     message: str = Field(min_length=1, max_length=2000)
     repo_full_name: Optional[str] = Field(None, pattern=r"^[\w.-]+/[\w.-]+$")
@@ -46,7 +46,7 @@ class ChatRequest(BaseModel):
     learning: list[str] = Field(default_factory=list, max_length=10)
     difficulty: Literal["beginner", "advanced", "any"] = "any"
     adaptive_weights: bool = False
-    top_k: int = Field(3, ge=1, le=5)
+    top_k: int = Field(5, ge=1, le=5)
     max_per_repo: int = Field(1, ge=1, le=5)
     exclude_repos: list[str] = []
     max_age_days: Optional[int] = Field(None, gt=0, le=3650)
@@ -62,6 +62,9 @@ class Recommendation(BaseModel):
     stars: int
     final_score: float
     dimensions: dict[str, float]
+    technologies: list[str] = []
+    matched_skills: list[str] = []
+    matched_terms: list[str] = []
     estimated_difficulty: str
     channels: dict
     issue_url: str

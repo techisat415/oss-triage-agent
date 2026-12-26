@@ -100,7 +100,11 @@ class Retrieval(Database):
 
         for term in n["body"].split() + ["HTTP_429"]:
             self.assertIn("bm25", search(term, repo_size="any")[0]["channels"])
-        self.assertFalse(search("asyncio"))
+        self.assertTrue(search("asyncio"))
+        self.assertFalse(search("asyncio", repo_size="medium"))
+        self.assertTrue(
+            search("asyncio", repo_size="large", repo_full_name="outside/new")
+        )
         import math
 
         hit = search("asyncio", repo_size="any", profile_vec=[1.0] * dimensions())[0]
@@ -585,3 +589,36 @@ class TierDiscovery(unittest.TestCase):
             post.return_value.json.return_value = {"data": {"search": {"nodes": []}}}
             discover_and_register_repos(["Python"], tiers=["any"])
             self.assertEqual(post.call_count, 3)
+
+
+class DiscoveryFilters(unittest.TestCase):
+    def test_independent_filters(self):
+        from src.agent.loop import eligible
+        from src.ingestion.live import plan_search
+
+        self.assertEqual(ChatRequest(message="issues").top_k, 5)
+        self.assertEqual(ChatRequest(message="issues").repo_size, "any")
+        row = dict(
+            title="parser",
+            body="",
+            labels=["easy"],
+            primary_language="Go",
+            repo_full_name="o/r",
+            channels={"bm25": {}},
+        )
+        for size, stars in [("small", 50), ("medium", 2000), ("large", 50000)]:
+            row["stars"] = stars
+            self.assertTrue(
+                eligible(
+                    row, plan_search("parser", difficulty="beginner", repo_size=size)
+                )
+            )
+            self.assertFalse(
+                eligible(row, plan_search("parser", difficulty="advanced"))
+            )
+        self.assertFalse(eligible(row, plan_search("parser", repo_size="small")))
+        self.assertTrue(
+            eligible(row, plan_search("parser", repo="o/r", repo_size="small"))
+        )
+        row["labels"] = []
+        self.assertFalse(eligible(row, plan_search("parser", difficulty="beginner")))

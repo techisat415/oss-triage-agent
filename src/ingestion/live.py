@@ -41,6 +41,7 @@ class Github:
         self.remaining = budget
         self.deadline = time.monotonic() + seconds
         self.errors = []
+        self.size_rejected = set()
         self.hits = 0
         self.cached_ids = set()
 
@@ -134,12 +135,14 @@ def terms(text):
         x
         for x in re.findall(r"[\w][\w.+#-]*", text.lower())
         if x
-        not in "a an the any help me find recommend issues issue beginner advanced challenging profile matching actionable suggest top 3 for in on my with good first some i want to fix looking repos repository bugs bug and or".split()
+        not in "a an the any help me find recommend issues issue beginner advanced challenging profile matching actionable suggest top 3 5 for in on my with good first some i want to fix looking repos repository bugs bug and or".split()
     ]
 
 
 def plan_search(intent, skills=(), **kwargs):
     p = SearchPlan(intent=intent, preferred=list(skills), **kwargs)
+    if p.repo:
+        p.repo_size = "any"
     p.domains = terms(intent)[:8]
     if p.difficulty != "any":
         pass
@@ -185,6 +188,19 @@ def plan_search(intent, skills=(), **kwargs):
         if keys
         else [label + " " + fresh, "label:bug " + fresh]
     )
+    if p.difficulty != "any":
+        labels = (
+            [
+                "good first issue",
+                "beginner",
+                "easy",
+                "good-first-issue",
+                "beginner friendly",
+            ]
+            if p.difficulty == "beginner"
+            else ["advanced", "hard", "complex"]
+        )
+        variants = [f'{(keys or [""])[0]} label:"{tag}"' for tag in labels] + variants
     p.queries = list(
         dict.fromkeys(
             f"{base} {v}".strip()
@@ -219,6 +235,12 @@ def discover(api: Github, p: SearchPlan, round_no: int):
                     return []
                 args["after"] = result["pageInfo"]["endCursor"]
                 result = api.request("graphql", args, SEARCH, 60)["search"]
+            with lock:
+                api.size_rejected.update(
+                    n["id"]
+                    for n in result["nodes"]
+                    if n and not fits(n["repository"]["stargazerCount"], p.repo_size)
+                )
             return [
                 n
                 for n in result["nodes"]

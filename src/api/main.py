@@ -104,7 +104,7 @@ def onboard_github_profile(
                 discover_and_sync_for_languages,
                 discovered_langs,
                 2,
-                ["small", "medium"],
+                ["small", "medium", "large"],
                 1,
             )
 

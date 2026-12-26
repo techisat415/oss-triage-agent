@@ -30,10 +30,10 @@ def search_live_issues(
     username="default_dev",
     language=None,
     repo_full_name=None,
-    repo_size="medium",
+    repo_size="any",
     exclude_repos=None,
     max_age_days=None,
-    top_k=3,
+    top_k=5,
 ):
     from src.agent.loop import recommend
     from src.agent.schemas import ChatRequest
