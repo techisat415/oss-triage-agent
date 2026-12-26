@@ -352,6 +352,34 @@ function diagnostics(diag, list) {
     ),
     raw("Raw JSON", { diagnostics: diag, recommendations: list }),
   );
+  box.append(
+    disclosure(
+      "Ranking decisions",
+      ...(diag.final_ranking || []).map((r, i) =>
+        disclosure(
+          list[i]?.title || r.id,
+          metrics({
+            "Issue relevance": r.relevance.issue,
+            "Repository support": r.relevance.repository,
+            "Matched concepts": Object.keys(r.relevance.matches).join(", "),
+            "Positive signals": r.actionability.positive.join(", "),
+            Cautions: r.actionability.cautions.join(", "),
+            "Final score": r.score.toFixed(3),
+          }),
+          el("small", "", "Weighted contributions"),
+          metrics(
+            Object.fromEntries(
+              Object.entries(r.contributions).map(([k, v]) => [
+                k,
+                v.toFixed(3),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      raw("Excluded candidates", diag.decisions || []),
+    ),
+  );
   return box;
 }
 function jobProgress(j) {
@@ -554,15 +582,10 @@ function selectIssue(item, b, fromUser = false) {
   $("detail").hidden = false;
   $("detail").scrollTop = 0;
   panel.replaceChildren();
-  const skills = item.matched_skills || [],
-    terms = item.matched_terms || [];
-  const why = skills.length
-    ? "Matches your experience with " + skills.slice(0, 5).join(", ") + "."
-    : terms.length
-      ? "Mentions " + terms.join(", ") + " in issue or repository metadata."
-      : item.channels?.skill
-        ? "Related to your project profile."
-        : "Related to your search topic.";
+  const terms = item.matched_terms || [];
+  const why =
+    item.explanation ||
+    "Review the issue description for scope and requirements.";
   const action = button(
     "Generate patch plan",
     () => openPlan(item, action),

@@ -17,7 +17,11 @@ from src.performance import Workers as ThreadPoolExecutor
 from src.performance import count, report
 from src.retrieval.hybrid_search import hybrid_search, tokens
 from src.retrieval.relevance import assess_relevance
-from src.retrieval.reranker import difficulty_from_labels, rerank_candidates
+from src.retrieval.reranker import (
+    difficulty_from_labels,
+    explanation,
+    rerank_candidates,
+)
 
 
 def eligible(c, p):
@@ -202,6 +206,16 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
             candidates.append(c)
         ranked = rerank_candidates(candidates, 40, 40, difficulty=p.difficulty)
         current["ranked"] = len(ranked)
+        current["ranking"] = [
+            dict(
+                id=c["github_id"],
+                score=c["final_score"],
+                relevance=c["relevance"],
+                actionability=c["actionability"],
+                contributions=c["contributions"],
+            )
+            for c in ranked
+        ]
         limit = req.top_k if p.repo else req.max_per_repo
 
         def check(c):
@@ -259,6 +273,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                         continue
                     r = n["repository"]
                     c.update(
+                        comments=n["comments"]["nodes"],
                         stars=r["stargazerCount"],
                         primary_language=(r["primaryLanguage"] or {}).get("name"),
                         title=n["title"],
@@ -268,6 +283,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                     if reason := rejection(c, p):
                         reject(reason, key)
                         continue
+                    rerank_candidates([c], difficulty=p.difficulty)
                     with connection() as conn:
                         count("sql")
                         conn.execute(
@@ -287,6 +303,8 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                             "dimensions",
                             "estimated_difficulty",
                             "relevance",
+                            "actionability",
+                            "contributions",
                             "channels",
                         ]
                     }
@@ -315,6 +333,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                                 filter(None, [c["primary_language"], *matched])
                             )
                         ),
+                        explanation=explanation(c, matched),
                         matched_skills=matched,
                         matched_terms=matches(p.domains + p.required),
                         estimated_difficulty=difficulty_from_labels(c["labels"]),
@@ -341,6 +360,16 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
         background.add_task(enrich_verified, enrich)
     diag["enrichment_queued"] = len(enrich) if background else 0
     output.sort(key=lambda x: -x["final_score"])
+    diag["final_ranking"] = [
+        dict(
+            id=c["github_id"],
+            score=c["final_score"],
+            relevance=c["relevance"],
+            actionability=c["actionability"],
+            contributions=c["contributions"],
+        )
+        for c in output
+    ]
     diag.update(
         live=len(fresh),
         search_cache=len(live - fresh),
