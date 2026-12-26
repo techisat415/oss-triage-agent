@@ -1,19 +1,23 @@
 from __future__ import annotations
+
 from contextlib import asynccontextmanager
 from typing import List, Optional
-from fastapi import FastAPI, BackgroundTasks, HTTPException
+
+import psycopg
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from src.agent.loop import recommend
+from src.agent.planning import Selection, patch_plan
 from src.agent.schemas import ChatRequest, ChatResponse
-from src.agent.loop import run_agent_turn
-from src.ingestion.sync_worker import sync_repo
-from src.ingestion.profile_ingestor import ingest_github_profile
 from src.ingestion.discovery import (
     discover_and_register_repos,
-    refresh_stale_repos,
     discover_and_sync_for_languages,
+    refresh_stale_repos,
 )
+from src.ingestion.profile_ingestor import ingest_github_profile
+from src.ingestion.sync_worker import sync_repo
 from src.retrieval.hybrid_search import get_embedder
 
 
@@ -50,13 +54,16 @@ class DiscoverRequest(BaseModel):
 def health():
     return {"status": "ok"}
 
+
 @app.get("/")
 def serve_ui():
     return FileResponse("static/index.html")
 
 
 @app.post("/profile/github")
-def onboard_github_profile(req: GitHubProfileRequest, background_tasks: BackgroundTasks):
+def onboard_github_profile(
+    req: GitHubProfileRequest, background_tasks: BackgroundTasks
+):
     try:
         result = ingest_github_profile(req.github_username)
     except ValueError as e:
@@ -70,10 +77,22 @@ def onboard_github_profile(req: GitHubProfileRequest, background_tasks: Backgrou
             queued_repos.append(f"{owner}/{name}")
 
         known_langs = {
-            "Go", "Python", "Rust", "TypeScript", "JavaScript",
-            "C++", "C", "Java", "C#", "Ruby", "Swift", "Kotlin",
+            "Go",
+            "Python",
+            "Rust",
+            "TypeScript",
+            "JavaScript",
+            "C++",
+            "C",
+            "Java",
+            "C#",
+            "Ruby",
+            "Swift",
+            "Kotlin",
         }
-        discovered_langs = [s for s in result["inferred_skills"] if s in known_langs][:3]
+        discovered_langs = [s for s in result["inferred_skills"] if s in known_langs][
+            :3
+        ]
         if discovered_langs:
             background_tasks.add_task(
                 discover_and_sync_for_languages,
@@ -116,5 +135,14 @@ def trigger_repo_discovery(req: DiscoverRequest, background_tasks: BackgroundTas
 
 @app.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest):
-    reply, tools_used = run_agent_turn(req.username, req.message, reset_history=req.reset_history, repo_size=req.repo_size)
-    return ChatResponse(reply=reply, tool_calls_executed=tools_used)
+    try:
+        return recommend(req)
+    except psycopg.Error:
+        raise HTTPException(
+            503, "Issue index unavailable. Check database connectivity and migrations."
+        )
+
+
+@app.post("/patch-plan")
+def selected_plan(req: Selection):
+    return patch_plan(req)

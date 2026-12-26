@@ -32,3 +32,5 @@ The original chat loop trusts model tool ordering, searches only stored issues a
 Integration checks. The original V1 schema accepted the migration twice and retained the fixture issue and hash. Added an independent profile retrieval channel and kept the BM25 and dense weights equal by default.
 
 Live experiment. Gemini initially returned service errors, then generated invalid references. Constraining IDs in the response schema and deriving edit targets from cited spans yielded a validated live plan with twelve evidence spans. No repository code was executed.
+
+8. Eighteen tests passed with the disposable PostgreSQL server. FastAPI returned a previously unseen issue in the same request, merged duplicate sources and handled discovery failure. JavaScript syntax passed node --check. Live discovery returned 30 unique issues and one verified selection in 6.876 seconds on a single request. This is a smoke test only.

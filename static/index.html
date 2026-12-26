@@ -300,7 +300,7 @@
           <div class="pill" data-size="large" onclick="selectSize(this)">Large</div>
           <div class="pill" data-size="any" onclick="selectSize(this)">Any</div>
         </div>
-        <div class="muted-note" id="sizeDesc">1.5k – 15k stars (active, responsive maintainers)</div>
+        <div class="muted-note" id="sizeDesc">1.5k – 15k stars</div>
       </div>
 
       <div>
@@ -315,12 +315,12 @@
 
     <main>
       <div class="composer">
-        <textarea id="promptInput" placeholder="Describe the issue type, domain, or ask for top repository recommendations + a verified patch plan...">Suggest the top 3 actionable issues matching my profile and generate a verified patch plan for the best one.</textarea>
+        <textarea id="promptInput" placeholder="Describe the issue, domain, or technologies...">Recommend issues</textarea>
         <div class="composer-footer">
           <div class="presets">
-            <button class="preset-btn" onclick="setPreset('Suggest the top 3 actionable issues matching my profile and generate a verified patch plan for the best one.')">Top 3 Matches</button>
-            <button class="preset-btn" onclick="setPreset('Find a backend concurrency or performance bug with no linked PR and inspect the code before generating a patch plan.')">Backend / Concurrency</button>
-            <button class="preset-btn" onclick="setPreset('Find a good-first-issue bug where a maintainer recently replied and generate a step-by-step patch plan.')">Maintainer-Active</button>
+            <button class="preset-btn" onclick="setPreset('Recommend issues')">Top 3 Matches</button>
+            <button class="preset-btn" onclick="setPreset('Backend concurrency or performance bug')">Backend / Concurrency</button>
+            <button class="preset-btn" onclick="setPreset('Find beginner bugs')">Beginner</button>
           </div>
           <button id="runBtn" class="primary" onclick="runTriage()">Run Triage</button>
         </div>
@@ -335,7 +335,7 @@
 
       <div id="outputCard" class="output-card" style="display:none;">
         <div class="output-header">
-          <span class="section-label" style="margin:0;">Triage & Verified Patch Plan</span>
+          <span class="section-label" style="margin:0;">Verified issues and patch planning</span>
           <button id="copyJsonBtn" onclick="copyPatchJson()" style="display:none;">Copy Patch JSON</button>
         </div>
         <div id="replyBody" class="markdown-body"></div>
@@ -348,8 +348,8 @@
     let lastExtractedJson = "";
 
     const SIZE_LABELS = {
-      small: "100 – 1.5k stars (niche tools, low PR competition)",
-      medium: "1.5k – 15k stars (active, responsive maintainers)",
+      small: "0 – 1,499 stars",
+      medium: "1.5k – 15k stars",
       large: "> 15k stars (flagship open-source projects)",
       any: "All star counts",
     };
@@ -423,26 +423,20 @@
       const targetRepo = document.getElementById("targetRepo").value.trim();
       if (!basePrompt) return;
 
-      let message = basePrompt;
-      if (targetRepo) {
-        message += ` (Focus specifically on repository ${targetRepo}.)`;
-      } else if (selectedSize !== "any") {
-        message += ` (Prefer ${selectedSize}-sized repositories.)`;
-      }
-
+      const message = basePrompt;
       const runBtn = document.getElementById("runBtn");
       const statusBar = document.getElementById("statusBar");
       runBtn.disabled = true;
       runBtn.textContent = "Running...";
       statusBar.style.display = "flex";
       const t0 = performance.now();
-      statusBar.textContent = "Agent searching hybrid index & verifying repository code...";
+      statusBar.textContent = "Agent searching hybrid index & checking GitHub availability...";
 
       try {
         const res = await fetch("/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, message, reset_history: true, repo_size: selectedSize }),
+          body: JSON.stringify({ username, message, reset_history: true, repo_size: selectedSize, repo_full_name: targetRepo || null }),
         });
         const responseText = await res.text();
         let data;
@@ -474,7 +468,39 @@
         document.getElementById("copyJsonBtn").style.display = lastExtractedJson ? "inline-block" : "none";
 
         document.getElementById("outputCard").style.display = "block";
-        document.getElementById("replyBody").innerHTML = renderMarkdown(data.reply || "");
+        const body=document.getElementById("replyBody");
+        body.replaceChildren();
+        body.style.whiteSpace="pre-wrap";
+        if (!data.recommendations?.length) body.textContent=data.reply;
+        else if (data.diagnostics.api_errors.length) body.append("Partial GitHub search. Showing live-checked matches.\n");
+        for (const item of data.recommendations || []) {
+          const row=document.createElement("p");
+          const link=document.createElement("a");
+          link.href=item.issue_url;
+          link.textContent=item.repo_full_name+" #"+item.issue_number+" · "+item.title;
+          link.target="_blank";
+          link.rel="noopener";
+          const button=document.createElement("button");
+          button.textContent="Create patch plan";
+          button.className="preset-btn";
+          const details=document.createElement("pre");
+          details.style.whiteSpace="pre-wrap";
+          button.onclick=async()=>{
+            button.disabled=true;
+            details.textContent="Rechecking issue and retrieving pinned code…";
+            try {
+              const result=await fetch("/patch-plan",{method:"POST",headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({repo_full_name:item.repo_full_name,issue_number:item.issue_number})});
+              const plan=await result.json();
+              details.textContent=JSON.stringify(plan,null,2);
+              lastExtractedJson=plan.status==="grounded" ? details.textContent : "";
+              document.getElementById("copyJsonBtn").style.display=lastExtractedJson?"inline-block":"none";
+            } catch { details.textContent="Plan request failed."; }
+            finally { button.disabled=false; }
+          };
+          row.append(link,"\n"+item.provenance.join(" + ")+" · Verified actionable · "+item.stars+" stars\n",button,details);
+          body.append(row);
+        }
       } catch (err) {
         statusBar.textContent = `Request error: ${err.message}`;
       } finally {
