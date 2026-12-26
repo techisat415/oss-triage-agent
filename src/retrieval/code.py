@@ -7,7 +7,6 @@ import importlib
 import math
 import re
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import Optional
@@ -19,6 +18,8 @@ from pydantic import BaseModel
 from tree_sitter import Language, Parser
 
 from src.ingestion.sync_worker import VERSION
+from src.performance import Workers as ThreadPoolExecutor
+from src.performance import measured
 from src.retrieval.hybrid_search import embed_query, fuse, get_embedder, tokens
 
 LANG = dict(
@@ -80,8 +81,17 @@ def words(text):
     ) - set("the and for with this that from when not have error".split())
 
 
-@lru_cache(96)
 def parse(repo, sha, path, source, version="parser-1"):
+    from src.performance import singleflight
+
+    return singleflight(
+        ("parse", repo, sha, path, version, source),
+        lambda: _parse(repo, sha, path, source, version),
+    )
+
+
+@lru_cache(96)
+def _parse(repo, sha, path, source, version="parser-1"):
     lines = source.splitlines()
     lang = LANG.get(path.split(".")[-1], "text")
     result = []
@@ -161,6 +171,17 @@ vectors = {}
 
 
 def semantic(chunks, query):
+    from src.performance import singleflight
+
+    key = (
+        "code_vectors",
+        query,
+        tuple((c.repo, c.sha, c.path, c.start, c.end) for c in chunks),
+    )
+    return singleflight(key, lambda: _semantic(chunks, query))
+
+
+def _semantic(chunks, query):
     keys = [
         (c.repo, c.sha, c.path, c.start, c.end, "parser-1", VERSION) for c in chunks
     ]
@@ -175,6 +196,7 @@ def semantic(chunks, query):
     return np.array([vectors[k] for k in keys]) @ embed_query(query[:3000])
 
 
+@measured("code_retrieval")
 def retrieve(api, repo, sha, query):
     root = "repos/" + repo
     tree = api.request(root + "/git/trees/" + sha, {"recursive": "1"}, ttl=600)

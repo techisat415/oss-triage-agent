@@ -44,6 +44,9 @@ def update_developer_memory(
                 (username, skills, json.dumps(prefs_obj), profile_vec),
             )
         conn.commit()
+    from src.ingestion.skills import load_profile
+
+    load_profile.cache_clear()
 
     return json.dumps({"status": "saved", "username": username, "profile": prefs_obj})
 

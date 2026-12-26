@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
+from time import monotonic
 
 import numpy as np
-import psycopg
 
 from src.config import settings
+from src.database import connection
 from src.ingestion.live import terms
+from src.performance import count, measured
 from src.retrieval.hybrid_search import get_embedder, tokens
 
 
@@ -87,7 +90,8 @@ def select(items, query):
     return chosen[:3]
 
 
-def profile(username, query):
+@lru_cache(128)
+def load_profile(username, database, bucket):
     import redis
 
     from src.ingestion.profile_ingestor import redis_client
@@ -97,14 +101,21 @@ def profile(username, query):
         if cached:
             obj = json.loads(cached)
             if obj.get("clusters"):
-                return personalization(select(obj["clusters"], query))
+                return (obj.get("skills", []), obj, None)
     except (redis.RedisError, ValueError):
         pass
-    with psycopg.connect(settings.database_url) as conn:
+    with connection() as conn:
+        count("sql")
         row = conn.execute(
             "SELECT skills,preferences_json,profile_embedding::text FROM developer_profiles WHERE username=%s",
             (username,),
         ).fetchone()
+    return row
+
+
+@measured("profile")
+def profile(username, query):
+    row = load_profile(username, settings.database_url, int(monotonic() // 30))
     if not row:
         return [], None
     selected = select(row[1].get("clusters", []), query)

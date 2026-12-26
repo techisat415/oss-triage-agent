@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from src.ingestion.sync_worker import FIELDS, REPO, detect_linked_pr
+from src.performance import measured
 
 CHECK = (
     """query($owner:String!,$name:String!,$number:Int!){
@@ -71,6 +72,7 @@ def assess(text):
     return result
 
 
+@measured("live_verification")
 def verify(api, s: Selection):
     v = Verification(issue_id=f"{s.repo_full_name}#{s.issue_number}")
     try:
@@ -109,7 +111,7 @@ def verify(api, s: Selection):
             texts.extend((c["body"], c["url"]) for c in n["comments"]["nodes"])
             if guide:
                 path = guide["url"].split("/contents/")[1].split("?")[0]
-                blob = api.request(root + "/contents/" + path, {"ref": sha})
+                blob = api.request(root + "/contents/" + path, {"ref": sha}, ttl=600)
                 body = base64.b64decode(blob["content"]).decode()
                 if not body:
                     raise ValueError()

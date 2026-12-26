@@ -168,6 +168,9 @@ def ingest_github_profile(github_username: str) -> dict:
                 (github_username, top_skills, json.dumps(prefs_obj), profile_vec),
             )
         conn.commit()
+    from src.ingestion.skills import load_profile
+
+    load_profile.cache_clear()
 
     try:
         redis_client.setex(

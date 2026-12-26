@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from typing import Literal, Optional
 
@@ -12,6 +11,8 @@ from pydantic import BaseModel, Field
 
 from src.config import settings
 from src.ingestion.sync_worker import FIELDS, REPO
+from src.performance import Workers as ThreadPoolExecutor
+from src.performance import count, measured, stage
 from src.retrieval.hybrid_search import SIZE_BOUNDS
 
 SEARCH = (
@@ -23,6 +24,12 @@ nodes{... on Issue {repository{"""
     + "} "
     + FIELDS
     + "}}}}"
+)
+client = httpx.Client(
+    timeout=8,
+    limits=httpx.Limits(
+        max_connections=10, max_keepalive_connections=8, keepalive_expiry=45
+    ),
 )
 slots = threading.BoundedSemaphore(6)
 cache = {}
@@ -38,6 +45,16 @@ class Github:
         self.cached_ids = set()
 
     def request(self, path, params=None, query=None, ttl=0):
+        if ttl:
+            from src.performance import singleflight
+
+            return singleflight(
+                ("http", path, str(params), query),
+                lambda: self._request(path, params, query, ttl),
+            )
+        return self._request(path, params, query, ttl)
+
+    def _request(self, path, params=None, query=None, ttl=0):
         key = (path, str(params), query)
         with lock:
             if ttl and key in cache and cache[key][0] > time.monotonic():
@@ -55,8 +72,9 @@ class Github:
                 self.remaining -= 1
             retry = 0
             try:
-                with slots:
-                    r = httpx.request(
+                with slots, stage("issue_fetch" if query == SEARCH else "github_http"):
+                    count("github")
+                    r = client.request(
                         "POST" if query else "GET",
                         "https://api.github.com/" + path,
                         headers={"Authorization": "Bearer " + settings.github_token},
@@ -68,10 +86,16 @@ class Github:
                     self.remaining = 0
                 if r.status_code == 404 and path.endswith("/community/profile"):
                     return None
-                if r.status_code < 500 and r.status_code != 429:
+                if (
+                    r.status_code < 500
+                    and r.status_code != 429
+                    and not (r.status_code == 403 and "retry-after" in r.headers)
+                ):
                     break
                 retry = int(r.headers.get("retry-after", "0"))
                 if retry > 2:
+                    self.remaining = 0
+                if retry > 2 or attempt == 2 or not self.remaining:
                     break
             except httpx.TransportError:
                 if attempt == 2:
@@ -177,6 +201,7 @@ def fits(stars, size):
     return (lo is None or stars >= lo) and (hi is None or stars <= hi)
 
 
+@measured("github_discovery")
 def discover(api: Github, p: SearchPlan, round_no: int):
     def fetch(q):
         try:

@@ -10,6 +10,7 @@ from src.agent.llm import generate_with_fallback, get_gemini_client
 from src.agent.schemas import GroundedPlan
 from src.agent.verification import Selection, verify
 from src.ingestion.live import Github
+from src.performance import report
 from src.retrieval.code import CONFIG, parse, retrieve, test_file
 
 
@@ -141,6 +142,7 @@ def draft(prompt):
     return GroundedPlan.model_validate(raw)
 
 
+@report
 def patch_plan(s: Selection):
     api = Github(28)
     v, n = verify(api, s)

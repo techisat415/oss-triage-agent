@@ -1,6 +1,8 @@
 import re
 from datetime import datetime, timezone
 
+from src.performance import measured
+
 DEFAULT = dict(
     query=0.4,
     skill=0.2,
@@ -12,6 +14,7 @@ DEFAULT = dict(
 )
 
 
+@measured("reranking")
 def rerank_candidates(
     candidates: list[dict], top_k=10, max_per_repo=1, weights=None, difficulty="any"
 ):

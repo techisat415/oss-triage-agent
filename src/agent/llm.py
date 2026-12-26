@@ -4,6 +4,7 @@ from google import genai
 from google.genai import errors, types
 
 from src.config import settings
+from src.performance import measured
 
 CANDIDATE_MODELS = list(
     dict.fromkeys(
@@ -22,6 +23,7 @@ def get_gemini_client() -> genai.Client:
     )
 
 
+@measured("llm_generation")
 def generate_with_fallback(
     client: genai.Client,
     contents,

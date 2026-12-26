@@ -4,12 +4,12 @@ import re
 from functools import lru_cache
 
 import numpy as np
-import psycopg
 from google.genai import types
 from psycopg.rows import dict_row
 
 from src.agent.llm import get_gemini_client
-from src.config import settings
+from src.database import connection
+from src.performance import count, measured, stage
 
 _embedder: GeminiEmbedder | None = None
 
@@ -44,6 +44,7 @@ class GeminiEmbedder:
         all_vecs: list[list[float]] = []
         for i in range(0, len(items), batch_size):
             chunk = items[i : i + batch_size]
+            count("embedding")
             resp = self.client.models.embed_content(
                 model=self.model,
                 contents=chunk,
@@ -75,10 +76,12 @@ def tokens(text):
 
 
 @lru_cache(256)
+@measured("query_embedding")
 def embed_query(text):
     return get_embedder().encode(text, task_type="RETRIEVAL_QUERY").tolist()
 
 
+@measured("rrf")
 def fuse(channels, weights=None, k=60):
     scores = {}
     for name, rows in channels.items():
@@ -166,13 +169,31 @@ def hybrid_search(
         AND i.search_tsv @@ plainto_tsquery('english',%(q)s) ORDER BY score DESC,i.id LIMIT %(ll)s"""
     from contextlib import nullcontext
 
-    with nullcontext(conn) if conn else psycopg.connect(settings.database_url) as c:
+    def run(c, name, sql, params):
+        with stage(name):
+            count("sql")
+            return c.execute(sql, params).fetchall()
+
+    def lexical_query():
+        with connection() as db:
+            return run(db, "bm25", lexical, args)
+
+    from src.performance import Workers
+
+    with Workers(1) as pool:
+        future = pool.submit(lexical_query) if conn is None else None
+        with nullcontext(conn) if conn else connection() as c:
+            dense_rows = run(c, "dense", dense, args) if vec is not None else []
+        lexical_rows = future.result() if future else run(conn, "bm25", lexical, args)
+    with nullcontext(conn) if conn else connection() as c:
         channels = {
-            "dense": c.execute(dense, args).fetchall() if vec is not None else [],
-            "fts" if baseline else "bm25": c.execute(lexical, args).fetchall(),
+            "dense": dense_rows,
+            "fts" if baseline else "bm25": lexical_rows,
         }
         if profile_vec is not None:
-            channels["skill"] = c.execute(
+            channels["skill"] = run(
+                c,
+                "skill",
                 dense,
                 dict(
                     args,
@@ -180,7 +201,7 @@ def hybrid_search(
                     dl=min(dense_limit, 30),
                     min=max(0.55, threshold),
                 ),
-            ).fetchall()
+            )
             weights = {"skill": 0.35, **(weights or {})}
         ranked = fuse(channels, weights, k)
         if diagnostics is not None:
@@ -192,9 +213,10 @@ def hybrid_search(
                 },
             )
         args["ids"] = [i for i, _ in ranked[:limit]]
-        with c.cursor(row_factory=dict_row) as cur:
+        with c.cursor(row_factory=dict_row) as cur, stage("candidate_fetch"):
+            count("sql")
             rows = cur.execute(
-                """SELECT i.id,i.github_id,i.repo_full_name,i.issue_number,i.title,i.body,i.labels,
+                """SELECT i.id,i.github_id,i.repo_full_name,i.issue_number,i.title,i.body,i.labels,i.last_synced_at,
             i.comment_count,i.maintainer_replied,i.created_at,i.updated_at,r.primary_language,r.stars,
             coalesce(1-(i.embedding <=> %(ref)s::vector),0) profile_similarity"""
                 + source
