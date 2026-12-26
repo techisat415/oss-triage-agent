@@ -48,6 +48,11 @@ class Database(unittest.TestCase):
     def test_sync(self):
         n = node()
         index_nodes(self.c, [n, n])
+        events = []
+        self.assertEqual(
+            index_nodes(self.c, [n], lambda stage, **counts: events.append(counts)), 0
+        )
+        self.assertIn({"skipped": 1}, events)
         n.update(state="CLOSED", assignees={"nodes": [{"login": "dev"}]})
         index_nodes(self.c, [n])
         self.assertEqual(
@@ -490,7 +495,7 @@ class Constraints(unittest.TestCase):
         response = Mock(status_code=200, headers={})
         response.json.return_value = dict(data=dict(search=dict(nodes=[node()])))
         with patch(
-            "src.ingestion.live.httpx.request", return_value=response
+            "src.ingestion.live.client.request", return_value=response
         ) as request:
             api = Github()
             for _ in range(2):
@@ -520,9 +525,11 @@ class Cursor(unittest.TestCase):
                 "database_url",
                 url + "?options=-csearch_path%3D" + schema + ",public",
             ),
-            patch("src.ingestion.sync_worker.httpx.post") as post,
+            patch("src.ingestion.live.client.request") as post,
         ):
             for more in [True, False, False]:
+                post.return_value.status_code = 200
+                post.return_value.headers = {}
                 post.return_value.json.return_value = dict(
                     data=dict(
                         repository=dict(

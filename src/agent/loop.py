@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import re
-from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from time import monotonic
-
-import psycopg
 
 from src.agent.schemas import ChatRequest, ChatResponse
 from src.agent.verification import Selection, verify
-from src.config import settings
+from src.database import connection
 from src.ingestion.live import Github, discover, fits, plan_search
 from src.ingestion.skills import profile
 from src.ingestion.sync_worker import index_nodes
+from src.performance import Workers as ThreadPoolExecutor
+from src.performance import count, report
 from src.retrieval.hybrid_search import hybrid_search, tokens
 from src.retrieval.reranker import rerank_candidates
 
@@ -68,7 +68,8 @@ def eligible(c, p):
     )
 
 
-def recommend(req: ChatRequest) -> ChatResponse:
+@report
+def recommend(req: ChatRequest, background=None) -> ChatResponse:
     start = monotonic()
     skills, vec = profile(req.username, req.message)
     skills = req.interests + req.learning or skills
@@ -94,6 +95,7 @@ def recommend(req: ChatRequest) -> ChatResponse:
     cached = set()
     fresh = set()
     output = []
+    enrich = []
 
     def reject(reason):
         diag["rejections"][reason] = diag["rejections"].get(reason, 0) + 1
@@ -132,9 +134,21 @@ def recommend(req: ChatRequest) -> ChatResponse:
         if new:
             fresh.update(n["id"] for n in new if n["id"] not in api.cached_ids)
             live.update(n["id"] for n in new)
-            with psycopg.connect(settings.database_url) as conn:
-                index_nodes(conn, new)
-            rows = search(query)
+            # Fresh cache hits already present at this revision need neither a rewrite nor reranking.
+
+            revisions = {row["github_id"]: row["updated_at"] for row in rows}
+            delta = [
+                n
+                for n in new
+                if n["id"] not in api.cached_ids
+                or n["id"] not in revisions
+                or revisions[n["id"]].timestamp()
+                != datetime.fromisoformat(
+                    n["updatedAt"].replace("Z", "+00:00")
+                ).timestamp()
+            ]
+            if delta and index_nodes(None, delta):
+                rows = search(query)
         candidates = []
         for c in rows:
             if c["github_id"] in seen:
@@ -176,6 +190,19 @@ def recommend(req: ChatRequest) -> ChatResponse:
                     key = c["github_id"]
                     seen.add(key)
                     diag["verification"].append(v.model_dump(mode="json"))
+                    if (
+                        n
+                        and v.issue_id == key
+                        and (
+                            n["state"] != "OPEN"
+                            or n["assignees"]["nodes"]
+                            or c["title"] != n["title"]
+                            or c["body"] != n["body"]
+                            or c["comment_count"] != n["comments"]["totalCount"]
+                            or c["labels"] != [x["name"] for x in n["labels"]["nodes"]]
+                        )
+                    ):
+                        enrich.append(n)
                     if v.status != "verified_actionable" or key != v.issue_id:
                         reject(
                             v.status
@@ -200,7 +227,8 @@ def recommend(req: ChatRequest) -> ChatResponse:
                     if not eligible(c, p):
                         reject("changed constraints")
                         continue
-                    with psycopg.connect(settings.database_url) as conn:
+                    with connection() as conn:
+                        count("sql")
                         conn.execute(
                             "UPDATE issues SET last_verified_at=now() WHERE github_id=%s AND updated_at=%s",
                             (key, n["updatedAt"]),
@@ -236,6 +264,11 @@ def recommend(req: ChatRequest) -> ChatResponse:
                     output.append(result)
         if len(output) >= req.top_k:
             break
+    if background and enrich:
+        from src.ingestion.jobs import enrich_verified
+
+        background.add_task(enrich_verified, enrich)
+    diag["enrichment_queued"] = len(enrich) if background else 0
     output.sort(key=lambda x: -x["final_score"])
     diag.update(
         live=len(fresh),

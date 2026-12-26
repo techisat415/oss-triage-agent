@@ -4,20 +4,23 @@ from contextlib import asynccontextmanager
 from typing import List, Optional
 
 import psycopg
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+import redis
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.agent.loop import recommend
 from src.agent.planning import Selection, patch_plan
 from src.agent.schemas import ChatRequest, ChatResponse
+from src.database import close_pools
+from src.ingestion import jobs
 from src.ingestion.discovery import (
     discover_and_register_repos,
     discover_and_sync_for_languages,
     refresh_stale_repos,
 )
 from src.ingestion.profile_ingestor import ingest_github_profile
-from src.ingestion.sync_worker import sync_repo
+from src.performance import Trace, tracing
 from src.retrieval.hybrid_search import get_embedder
 
 
@@ -26,16 +29,19 @@ async def lifespan(app: FastAPI):
     print("Warming up embedding model...")
     get_embedder()
     print("Embedder ready.")
-    yield
+    try:
+        yield
+    finally:
+        close_pools()
 
 
 app = FastAPI(title="Live GitHub Issue & Open-Source Triage Agent", lifespan=lifespan)
 
 
 class RepoSyncRequest(BaseModel):
-    owner: str
-    name: str
-    max_pages: int = 2
+    owner: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+    name: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,100}$")
+    max_pages: int = Field(2, ge=1, le=20)
 
 
 class GitHubProfileRequest(BaseModel):
@@ -73,7 +79,7 @@ def onboard_github_profile(
     discovered_langs = []
     if req.auto_sync_repos:
         for owner, name in result["repos_to_enqueue"]:
-            background_tasks.add_task(sync_repo, owner, name, 1)
+            background_tasks.add_task(jobs.submit, owner, name, 1)
             queued_repos.append(f"{owner}/{name}")
 
         known_langs = {
@@ -113,9 +119,54 @@ def onboard_github_profile(
 
 
 @app.post("/repos/sync")
-def trigger_repo_sync(req: RepoSyncRequest, background_tasks: BackgroundTasks):
-    background_tasks.add_task(sync_repo, req.owner, req.name, req.max_pages)
-    return {"status": "queued", "repo": f"{req.owner}/{req.name}"}
+def trigger_repo_sync(req: RepoSyncRequest):
+    try:
+        return jobs.submit(req.owner, req.name, req.max_pages)
+    except (redis.RedisError, jobs.Busy):
+        raise HTTPException(503, "Index queue unavailable or full. Retry shortly.")
+
+
+@app.get("/repos/jobs/{job_id}")
+def job_status(job_id: str):
+    try:
+        job = jobs.status(job_id)
+    except redis.RedisError:
+        raise HTTPException(503, "Job status temporarily unavailable.")
+    if not job:
+        raise HTTPException(404, "Job expired or unknown.")
+    return job
+
+
+@app.post("/repos/jobs/{job_id}/retry")
+def retry_job(job_id: str):
+    job = job_status(job_id)
+    if job["status"] != "failed":
+        raise HTTPException(409, "Only failed jobs can be retried.")
+    owner, name = job["repo"].split("/")
+    return trigger_repo_sync(
+        RepoSyncRequest(owner=owner, name=name, max_pages=job["max_pages"])
+    )
+
+
+_active = {}
+
+
+@app.get("/progress/{request_id}")
+async def progress(request_id: str):
+    trace = _active.get(request_id)
+    return trace.snapshot() if trace else {"active": []}
+
+
+def execute(fn, req, key):
+    trace = Trace()
+    if key:
+        _active[key] = trace
+    try:
+        with tracing(trace):
+            return fn(req)
+    finally:
+        if key:
+            _active.pop(key, None)
 
 
 @app.post("/repos/discover")
@@ -134,9 +185,15 @@ def trigger_repo_discovery(req: DiscoverRequest, background_tasks: BackgroundTas
 
 
 @app.post("/chat", response_model=ChatResponse)
-def chat(req: ChatRequest):
+def chat(
+    req: ChatRequest,
+    background_tasks: BackgroundTasks,
+    x_request_id: Optional[str] = Header(None, max_length=64),
+):
     try:
-        return recommend(req)
+        return execute(
+            lambda request: recommend(request, background_tasks), req, x_request_id
+        )
     except psycopg.Error:
         raise HTTPException(
             503, "Issue index unavailable. Check database connectivity and migrations."
@@ -144,5 +201,7 @@ def chat(req: ChatRequest):
 
 
 @app.post("/patch-plan")
-def selected_plan(req: Selection):
-    return patch_plan(req)
+def selected_plan(
+    req: Selection, x_request_id: Optional[str] = Header(None, max_length=64)
+):
+    return execute(patch_plan, req, x_request_id)

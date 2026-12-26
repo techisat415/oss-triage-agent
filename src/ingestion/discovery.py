@@ -4,7 +4,7 @@ import httpx
 import psycopg
 
 from src.config import settings
-from src.ingestion.sync_worker import sync_repo
+from src.ingestion.jobs import submit as sync_repo
 
 REPO_SEARCH_QUERY = """
 query DiscoverActiveRepos($searchQuery: String!, $first: Int!) {
