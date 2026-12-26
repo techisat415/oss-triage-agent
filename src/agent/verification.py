@@ -34,6 +34,9 @@ repository(owner:$owner,name:$name){"""
 class Selection(BaseModel):
     repo_full_name: str = Field(pattern=r"^[\w.-]+/[\w.-]+$")
     issue_number: int = Field(gt=0, le=2147483647)
+    clarification: str = Field(default="", max_length=1500)
+    previous_analysis: str = Field(default="", max_length=1800)
+    previous_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
 
 
 class Verification(BaseModel):

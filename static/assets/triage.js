@@ -962,7 +962,47 @@ function present(item, data, action) {
     );
     md.push("- [" + title + "](" + pinned + ") " + usedBy.join(", "));
   }
-  if (status !== "grounded")
+  if (status === "needs_clarification") {
+    const input = el("textarea");
+    input.rows = 3;
+    input.maxLength = 1500;
+    input.required = true;
+    input.placeholder = "Describe the behavior or bottleneck to investigate…";
+    input.setAttribute("aria-label", "Investigation scope");
+    const old = plans.get(item)?.context || {};
+    input.value = old.clarification || "";
+    const refine = button(
+      "Refine analysis",
+      () => {
+        const clarification = input.value.trim();
+        if (!clarification || clarification === old.clarification) {
+          input.focus();
+          return;
+        }
+        const previous_analysis = [
+          data.reason,
+          ...(plan.unresolved_questions || []),
+          plan.hypothesis?.text,
+          old.clarification,
+        ]
+          .filter(Boolean)
+          .join("\n")
+          .slice(0, 1800);
+        openPlan(item, action, false, {
+          clarification,
+          previous_analysis,
+          previous_sha: data.sha || data.evidence?.[0]?.sha,
+        });
+      },
+      "primary",
+    );
+    input.oninput = () => {
+      refine.disabled =
+        !input.value.trim() || input.value.trim() === old.clarification;
+    };
+    input.oninput();
+    panel.append(el("h3", "", "Clarify the scope"), input, refine);
+  } else if (status !== "grounded")
     panel.append(button("Retry analysis", () => openPlan(item, action, true)));
   panel.append(
     el(
@@ -980,22 +1020,29 @@ function present(item, data, action) {
 }
 let showing;
 const plans = new WeakMap();
-async function openPlan(item, b, retry = false) {
+async function openPlan(
+  item,
+  b,
+  retry = false,
+  context = plans.get(item)?.context || {},
+) {
   showing = item;
 
-  if (retry) plans.delete(item);
-  if (!plans.has(item)) {
+  const key = JSON.stringify(context);
+  if (retry || plans.get(item)?.key !== key) {
     const work = request(
       "/patch-plan",
       {
         repo_full_name: item.repo_full_name,
         issue_number: item.issue_number,
+        ...context,
       },
       null,
       180000,
     );
-    plans.set(item, work);
+    plans.set(item, { key, context, work });
   }
+  const entry = plans.get(item);
   b.hidden = true;
   const loading = el("div", "loading");
   loading.setAttribute("role", "status");
@@ -1004,17 +1051,20 @@ async function openPlan(item, b, retry = false) {
   b.textContent = "Preparing…";
   b.disabled = true;
   try {
-    const data = await plans.get(item);
+    const data = await entry.work;
     b.textContent = "View patch plan";
-    if (showing === item) present(item, data, b);
+    if (showing === item && plans.get(item) === entry && b.isConnected)
+      present(item, data, b);
   } catch (err) {
+    if (plans.get(item) !== entry || !b.isConnected) return;
     plans.delete(item);
+    b.onclick = () => openPlan(item, b, true, context);
     b.hidden = false;
     b.textContent = "Retry patch plan";
     if (showing === item)
       panel.replaceChildren(
         el("p", "error", err.message),
-        button("Retry", () => openPlan(item, b)),
+        button("Retry", () => openPlan(item, b, true, context)),
       );
   } finally {
     b.disabled = false;
