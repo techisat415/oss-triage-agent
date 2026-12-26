@@ -1,112 +1,102 @@
-# OSS Triage Agent
+# OSS Triage Agent V2
 
-An end-to-end **Live GitHub Issue & Open-Source Triage Agent** that matches developers with real, unblocked, actionable open-source issues based on their GitHub profile and generates schema-validated, code-grounded patch plans.
+Search public GitHub issues, verify availability, then select one issue for a source-backed patch proposal. The FastAPI app uses PostgreSQL with pgvector, Redis, Gemini and a vanilla JavaScript dashboard. No repository checkout, test execution or write access to GitHub is needed.
 
-## Key Features
+## Run locally
 
-- **Automated Developer Profiling:** Ingests a developer's GitHub repositories and PR history (`/profile/github`) to infer core languages, frameworks, and domain expertise, storing profile embeddings and preferences in PostgreSQL and Redis.
-- **Two-Stage Hybrid Retrieval & Reranking:** Combines dense semantic vector search (`pgvector`) with lexical BM25 matching via Reciprocal Rank Fusion (RRF), followed by personalized reranking across repository size tiers (`Small`, `Medium`, `Large`, `Any`).
-- **Live Blocker & Context Verification:** Inspects live GitHub issue threads, recent comments, linked PRs, and repository file trees before recommending an issue—filtering out stale, assigned, or already-resolved issues.
-- **3-Hop Fast Agentic Loop:** Executes a deterministic 3-hop tool pipeline (`search_live_issues` -> `inspect_repo_context` -> `generate_patch_plan`) using Gemini tool calling to produce strictly schema-validated JSON patch plans grounded in actual source files.
-- **Interactive Web UI:** Dark-mode single-page interface for syncing GitHub profiles, indexing target repositories on demand, inspecting agent tool traces, and copying verified patch plan JSON.
+Use Python 3.11, libpq, Docker Compose, a GitHub token with public read access and a Gemini API key. Store GITHUB_TOKEN and GEMINI_API_KEY in an untracked .env file. The optional LLM_MODEL and FALLBACK_LLM_MODEL settings select generation models available to your account.
+
+```sh
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+docker compose up -d db redis
+export DATABASE_URL=postgresql://triage:triage_dev_password@localhost:5432/oss_triage
+export REDIS_URL=redis://localhost:6379/0
+docker compose exec db pg_isready -U triage -d oss_triage
+```
+
+New Compose volumes load [db/init.sql](db/init.sql) automatically. For a pre-existing Compose database, wait for readiness and apply the additive migration once before starting the app.
+
+```sh
+docker compose exec -T db psql -X -1 -v ON_ERROR_STOP=1 -U triage -d oss_triage < db/v2.sql
+```
+
+For an external pgvector database run `psql "$DATABASE_URL" -X -1 -v ON_ERROR_STOP=1 -f db/v2.sql` against the existing schema. Schedule the term-count backfill during low traffic. It updates rows and builds an index. Keep existing volumes. The first sync refreshes legacy embeddings as issues are encountered.
+
+```sh
+python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+```
+
+Open [the dashboard](http://127.0.0.1:8000/) or [API documentation](http://127.0.0.1:8000/docs). Profile sync is optional. Select Any to search across all star counts. Select Create patch plan on a verified issue to fetch pinned source and generate a plan. Copy Patch JSON copies the latest grounded response.
 
 ## Architecture
 
-```text
-┌───────────────────┐      POST /profile/github       ┌──────────────────────────┐
-│   Web Dashboard   │ ──────────────────────────────► │   GitHub Profile Sync    │
-│   (index.html)    │      POST /repos/sync           │  & Incremental Ingestor  │
-└─────────┬─────────┘                                 └────────────┬─────────────┘
-          │ POST /chat                                             │
-          ▼                                                        ▼
-┌───────────────────┐      Hop 1: search_live_issues  ┌──────────────────────────┐
-│   Gemini Agent    │ ──────────────────────────────► │ PostgreSQL (pgvector) +  │
-│  3-Hop Tool Loop  │                                 │  BM25 Hybrid Index       │
-│  (src/agent/)     │      Hop 2: inspect_repo_context├──────────────────────────┤
-│                   │ ──────────────────────────────► │ Live GitHub GraphQL/REST │
-│                   │                                 │  (Comments, Tree, Code)  │
-│                   │      Hop 3: generate_patch_plan ├──────────────────────────┤
-│                   │ ──────────────────────────────► │ Pydantic Schema-Checked  │
-└───────────────────┘                                 │  JSON PatchPlan          │
-                                                      └──────────────────────────┘
+```mermaid
+flowchart TD
+  P[GitHub profile and preferences] --> S[Project and merged PR vectors]
+  S --> Q[Typed query planner]
+  U[POST /chat] --> Q
+  Q --> L[GitHub issue and active repository search]
+  Q --> C[PostgreSQL cached retrieval]
+  L --> I[Deduplicate and index by GitHub node ID]
+  C --> H[BM25 and cosine RRF]
+  I --> H
+  S --> H
+  H --> R[Personalized reranking]
+  R --> V[Fresh GitHub availability checks]
+  V -->|Insufficient results, once| L
+  V --> A[Verified choices]
+  A -->|User selection| B[POST /patch-plan]
+  B --> D[Reverify and pin default branch SHA]
+  D --> M[Lazy tree and Tree-sitter symbols]
+  M --> E[Path, symbol, BM25, semantic, tests and references]
+  E --> G[Structured proposal]
+  G --> T[Validate evidence and targets]
+  T -->|One repair| G
+  T --> O[Grounded plan or abstention]
 ```
 
-## Tech Stack
+## API
 
-- **Backend & API:** Python, FastAPI, Pydantic
-- **LLM & Embeddings:** Google Gemini API (`google-genai`, 768-dim embeddings)
-- **Storage & Search:** PostgreSQL with `pgvector` (dense + BM25 hybrid RRF retrieval), Redis (session chat history & developer memory cache)
-- **GitHub Integration:** GitHub GraphQL & REST APIs
-- **Frontend:** Vanilla HTML/CSS/JavaScript with live Markdown rendering and tool-call trace inspection
+- POST /chat accepts the existing username and message fields. The default size is medium. Small covers 0–1,499 stars, medium 1,500–15,000, and large 15,001 or more. Size applies even with a target repository. Use structured fields for hard constraints. The response includes reply, tool_calls_executed, recommendations and diagnostics.
+- POST /patch-plan accepts repo_full_name and issue_number. Status is grounded or abstained. Inspect verification, evidence, patch_plan, test_commands and limitations before acting.
+- POST /profile/github ingests github_username with optional auto_sync_repos. POST /repos/sync accepts owner, name and max_pages. Call again to continue a large sync. POST /repos/discover accepts languages, tiers, per_language and sync_batch_size. GET /health checks process availability.
 
-## Project Structure
-
-```text
-oss-triage-agent/
-├── src/
-│   ├── agent/
-│   │   ├── llm.py          # Gemini client & fallback generation config
-│   │   ├── loop.py         # 3-hop tool execution loop & synthesis formatting
-│   │   └── tools.py        # Memory, hybrid issue search, repo inspection & patch plan tools
-│   ├── config.py           # Environment & service settings
-│   └── main.py             # FastAPI endpoints & static UI serving
-├── index.html              # Single-page web dashboard
-├── Dockerfile              # Container build configuration
-└── requirements.txt        # Python dependencies
+```sh
+curl -s http://localhost:8000/chat -H 'Content-Type: application/json' \
+  -d '{"username":"default_dev","message":"asyncio timeout","language":"Python","repo_size":"any","interests":["FastAPI"],"learning":["Redis"],"excluded":["Django"],"top_k":3}'
 ```
 
-## Getting Started
+Use a returned issue identifier in the second request.
 
-### Prerequisites
-
-- Python 3.11+
-- PostgreSQL with the `pgvector` extension enabled
-- Redis server
-- A **Gemini API Key** and a **GitHub Personal Access Token**
-
-### Installation
-
-1. **Clone the repository:**
-   ```bash
-   git clone [https://github.com/techisat415/oss-triage-agent.git](https://github.com/techisat415/oss-triage-agent.git)
-   cd oss-triage-agent
-   ```
-
-2. **Create a virtual environment and install dependencies:**
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt
-   ```
-
-3. **Configure environment variables:**
-   Create a `.env` file in the project root:
-   ```env
-   GEMINI_API_KEY=your_gemini_api_key
-   GITHUB_TOKEN=your_github_personal_access_token
-   DATABASE_URL=postgresql://user:password@localhost:5432/oss_triage
-   REDIS_URL=redis://localhost:6379/0
-   ```
-
-4. **Run the application:**
-   ```bash
-   uvicorn src.main:app --reload
-   ```
-   Open `http://localhost:8000` in your browser.
-
-### Docker
-
-```bash
-docker build -t oss-triage-agent .
-docker run -p 8000:8000 --env-file .env oss-triage-agent
+```sh
+curl -s http://localhost:8000/patch-plan -H 'Content-Type: application/json' \
+  -d '{"repo_full_name":"OWNER/REPO","issue_number":123}'
 ```
 
-## Usage
+Additional request controls include required, repo_full_name, exclude_repos, max_age_days, difficulty, max_per_repo and adaptive_weights. Provenance distinguishes github_search, search_cache and postgres. Verification always uses fresh calls. An empty response can indicate insufficient evidence, quota exhaustion or strict filters. Inspect diagnostics for rejection counts and channel scores.
 
-1. **Sync Your GitHub Profile:** Enter your GitHub username in the top-right bar and click **Sync GitHub Profile** to infer your tech stack and queue relevant repositories for indexing.
-2. **Choose Repository Tier or Target Repo:** Select a star-count tier (`Small`, `Medium`, `Large`, or `Any`) in the sidebar, or index a specific `owner/repo` directly.
-3. **Run Triage:** Enter a query (e.g., *"Suggest the top 3 actionable issues matching my profile and generate a verified patch plan for the best one"*) and click **Run Triage**.
-4. **Inspect Trace & Patch Plan:** Expand **Agent Tool Trace** to view each tool call, review the matched issues and blocker checks, and click **Copy Patch JSON** to export the structured implementation plan.
+## Retrieval and operating costs
+
+[Issue retrieval](src/retrieval/hybrid_search.py) keeps PostgreSQL full-text search available with baseline=True. A GIN-indexed JSONB histogram stores case-folded technical terms with triple title frequency. The trigger tokenizes only changed documents in linear input time plus index maintenance. PostgreSQL avoids a separate index service and keeps updates transactional. BM25 uses k1=1.2 and b=0.75 with document frequency, count and average length across all indexed issues. Each query scans N lengths and checks Q terms against matching documents, then ranks matching rows. No corpus retokenization occurs.
+
+Filtered cosine search scans eligible 768-dimensional vectors exactly to avoid losing results to HNSW post-filtering. The cosine HNSW index remains available. RRF adds weight / (60 + rank) for each present channel. Dense and BM25 default to weight 1, with a separate 0.35 profile channel when available. Channel limits, weights, smoothing and thresholds are function arguments. Opt-in adaptive weighting boosts technical identifiers or semantic queries. The seven reranking dimensions are heuristic scores.
+
+[Code retrieval](src/retrieval/code.py) uses immutable Git trees and blobs. It parses up to 13 selected files, ranks up to 64 spans and supplies up to 12 evidence spans within 24,000 source characters. Tests and configuration have reserved slots. Tree, blob, parsed-span and embedding caches are process-local. A GitHub request budget limits retries and expansion. Search permits 42 calls and planning permits 28. Generation can retry once with validation feedback.
+
+## Tests
+
+Install the optional analysis dependencies below for full unittest discovery. Set GITHUB_TOKEN to a dummy value for offline tests and use a dedicated disposable PostgreSQL database with pgvector. Integration tests create schemas there. Omitting TRIAGE_TEST_DB skips database tests.
+
+```sh
+docker run --rm -d --name triage-v2-tests -p 127.0.0.1:55439:5432 -e POSTGRES_PASSWORD=local_test pgvector/pgvector:pg16
+docker exec triage-v2-tests pg_isready -U postgres
+DATABASE_URL=postgresql://postgres:local_test@127.0.0.1:55439/postgres TRIAGE_TEST_DB=1 GITHUB_TOKEN=dummy python -m unittest discover
+docker stop triage-v2-tests
+```
+
+See [implementation notes](IMPLEMENTATION_PLAN.md), [known limitations](KNOWN_LIMITATIONS.md) and [change history](CHANGELOG.md).
 
 ### Offline data science analysis
 
@@ -134,11 +124,3 @@ is skipped unless `DS_SURVIVAL_DATA` points to CSV or Parquet containing `durati
 and `event_observed` columns. Optional `text_*`, `metadata_*`, and `profile_*` covariates
 are used for Cox-model modality ablations. Retrieval metrics are recorded from the existing
 replay evaluator without changing its ranking calculations.
-
-## API Endpoints
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `POST` | `/profile/github` | Infer developer skills from GitHub activity and queue repo indexing |
-| `POST` | `/repos/sync` | Index open issues for a specific `owner/repo` into PostgreSQL/`pgvector` |
-| `POST` | `/chat` | Execute a multi-hop triage and patch-planning turn |
