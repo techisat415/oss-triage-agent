@@ -510,13 +510,92 @@
           font-size: 16px;
         }
       }
+      body:has(dialog[open]) {
+        overflow: hidden;
+      }
+      dialog {
+        margin: 0 0 0 auto;
+        padding: 0;
+        width: min(650px, 100%);
+        height: 100dvh;
+        max-height: 100dvh;
+        max-width: 100%;
+        border: 0;
+        border-left: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--text);
+      }
+      dialog::backdrop {
+        background: #05060aad;
+      }
+      dialog header {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        padding-inline: 22px;
+      }
+      #planBody {
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 15px;
+      }
+      #planBody h2 {
+        font-size: 22px;
+        line-height: 1.35;
+      }
+      #planBody h3 {
+        font-size: 15px;
+        margin-top: 8px;
+      }
+      #planBody li + li {
+        margin-top: 10px;
+      }
+      #planBody ul,
+      #planBody ol {
+        margin: 0;
+        padding-left: 21px;
+      }
+      #planBody li::marker {
+        color: var(--accent);
+      }
+      #planBody .box {
+        background: var(--bg);
+        padding: 14px;
+        color: var(--text);
+      }
+      #planBody details {
+        border-top: 1px solid var(--line);
+        padding-top: 10px;
+        margin: 0;
+      }
+      #planBody summary {
+        margin-bottom: 6px;
+      }
+      #planBody .loading {
+        display: grid;
+        justify-items: center;
+        gap: 18px;
+        padding: 18vh 0;
+        color: var(--muted);
+      }
+      .loading .spin {
+        width: 36px;
+        height: 36px;
+      }
     </style>
   </head>
   <body>
     <header>
       <div class="brand"><span data-icon="logo"></span>OSS Triage</div>
       <div class="profile">
-        <button id="account" aria-expanded="false" aria-controls="menu">
+        <button
+          id="account"
+          aria-label="GitHub profile menu"
+          aria-expanded="false"
+          aria-controls="menu"
+        >
           <span data-icon="user"></span><span id="handle">GitHub profile</span
           ><span data-icon="down"></span>
         </button>
@@ -612,6 +691,13 @@
         <div id="debug"></div>
       </main>
     </div>
+    <dialog id="drawer" aria-labelledby="planTitle">
+      <header>
+        <h2 id="planTitle">Patch plan</h2>
+        <button id="close" aria-label="Close patch plan">Close ×</button>
+      </header>
+      <div id="planBody"></div>
+    </dialog>
     <script>
       const $ = (id) => document.getElementById(id);
       const paths = {
@@ -787,6 +873,10 @@
             github_username: $("username").value.trim(),
           });
           $("handle").textContent = profile.username;
+          $("account").setAttribute(
+            "aria-label",
+            profile.username + " · GitHub profile menu",
+          );
           const avatar = el("img");
           avatar.width = avatar.height = 24;
           avatar.alt = "";
@@ -803,7 +893,10 @@
           if (profile.embedding_error || profile.warnings?.length)
             $("syncNote").textContent +=
               " Some profile data is unavailable. Retry sync.";
-          else menu(false);
+          else {
+            menu(false);
+            $("account").focus();
+          }
         } catch (err) {
           $("syncNote").textContent = err.message;
           $("connect").textContent = "Retry sync";
@@ -813,15 +906,33 @@
       };
       let job;
       const validRepo = (r) => /^[\w-]+\/[\w.-]+$/.test(r);
+      function updateIndexAction() {
+        if ($("index").disabled) return;
+        const repo = $("repo").value.trim();
+        const current = job?.repo === repo ? job : null;
+        $("index").replaceChildren(
+          icon("database"),
+          sessionStorage.getItem("index:" + repo)
+            ? "Check status"
+            : current?.status === "failed"
+              ? "Retry indexing"
+              : current?.has_more
+                ? "Continue indexing"
+                : "Index repository",
+        );
+        $("job").hidden = !!job && !current;
+      }
       $("repo").oninput = () => {
         $("size").disabled = !!$("repo").value.trim();
         $("override").hidden = !$("size").disabled;
+        updateIndexAction();
       };
       $("index").onclick = async () => {
         const repo = $("repo").value.trim(),
           b = $("index"),
           note = $("job"),
           key = "index:" + repo;
+        note.hidden = false;
         if (!validRepo(repo)) {
           note.textContent = "Use owner/repository.";
           return;
@@ -829,6 +940,7 @@
         if (b.disabled) return;
         b.disabled = true;
         wait(note, "Checking index…");
+        b.textContent = "Indexing…";
         try {
           const [owner, name] = repo.split("/"),
             id = sessionStorage.getItem(key);
@@ -867,13 +979,8 @@
           note.textContent = err.message;
         } finally {
           b.disabled = false;
-          b.textContent = sessionStorage.getItem(key)
-            ? "Check status"
-            : job?.status === "failed"
-              ? "Retry indexing"
-              : job?.has_more
-                ? "Continue indexing"
-                : "Index repository";
+          updateIndexAction();
+          if (repo === $("repo").value.trim()) note.hidden = false;
         }
       };
       for (const [name, text] of [
@@ -1053,7 +1160,19 @@
                 ),
               );
           }
-          $("debug").append(raw("Developer diagnostics", diag));
+          $("debug").append(
+            raw("Developer diagnostics", {
+              ...diag,
+              ranking: list.map(
+                ({ github_id, channels, dimensions, final_score }) => ({
+                  github_id,
+                  channels,
+                  dimensions,
+                  final_score,
+                }),
+              ),
+            }),
+          );
         } catch (err) {
           results.replaceChildren(
             button("Retry search", () => $("search").requestSubmit()),
@@ -1065,19 +1184,247 @@
           $("cancel").hidden = true;
         }
       };
-      async function openPlan(item, b) {
-        if (b.disabled) return;
-        b.disabled = true;
-        wait(b, "Preparing patch plan…");
-        try {
-          const data = await request("/patch-plan", {
-            repo_full_name: item.repo_full_name,
-            issue_number: item.issue_number,
+      const drawer = $("drawer"),
+        panel = $("planBody");
+      $("close").onclick = () => drawer.close();
+      drawer.onclick = (e) => {
+        if (
+          e.target === drawer &&
+          e.clientX < drawer.getBoundingClientRect().left
+        )
+          drawer.close();
+      };
+      function copy(label, text) {
+        const b = button(label, async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            b.textContent = "Copied";
+          } catch {
+            b.textContent = "Copy unavailable";
+            const area = el("textarea");
+            area.value = text;
+            area.readOnly = true;
+            area.setAttribute("aria-label", "Select and copy");
+            b.after(area);
+            area.select();
+            area.onblur = () => area.remove();
+          }
+          setTimeout(() => (b.textContent = label), 1800);
+        });
+        return b;
+      }
+      function present(item, data, action) {
+        const plan = data.patch_plan || {},
+          status = data.status,
+          verification = data.verification || {};
+        const ready =
+          {
+            grounded: "Grounded",
+            partially_grounded: "Partially grounded",
+            needs_clarification: "Needs clarification",
+            insufficient_evidence: "Insufficient evidence",
+            abstained: "Plan withheld",
+          }[status] || "Unavailable";
+        const verified = verification.status === "verified_actionable";
+        const availability = verified
+          ? "Live verified"
+          : verification.status === "blocked"
+            ? "Blocked"
+            : "Unverified";
+        const issue = item.repo_full_name + " #" + item.issue_number;
+        const md = [
+          "# " + item.title,
+          "[" + issue + "](" + item.issue_url + ")",
+          availability + " · " + ready,
+        ];
+        panel.replaceChildren(
+          link(issue, item.issue_url),
+          el("h2", "", item.title),
+          el(
+            "div",
+            "row wrap",
+            el("span", verified ? "good" : "muted", availability),
+            el("span", "tag tech", ready),
+          ),
+        );
+        function section(label, items, numbered = false) {
+          const rows = items?.filter(Boolean);
+          if (!rows?.length) return;
+          const list = el(numbered ? "ol" : "ul");
+          md.push("## " + label);
+          rows.forEach((line, i) => {
+            list.append(el("li", "", line));
+            md.push((numbered ? i + 1 + ". " : "- ") + line);
           });
-          b.parentNode.after(raw("Patch plan", data));
-          b.remove();
-        } catch {
+          panel.append(el("h3", "", label), list);
+        }
+        if (data.reason) {
+          panel.append(el("p", "box", data.reason));
+          md.push(data.reason);
+        }
+        section("Open questions", plan.unresolved_questions);
+        section("Availability concerns", [
+          ...(verification.blockers || []),
+          ...(verification.uncertainty || []),
+        ]);
+        if (plan.issue_summary) {
+          panel.append(el("p", "", plan.issue_summary));
+          md.push(plan.issue_summary);
+        }
+        if (["grounded", "partially_grounded"].includes(status)) {
+          section("Technical analysis", [
+            plan.observed?.text,
+            plan.expected && "Expected — " + plan.expected,
+            plan.hypothesis?.text && "Hypothesis — " + plan.hypothesis.text,
+          ]);
+          section(
+            "Target files",
+            plan.target_files?.map(
+              (t) =>
+                t.action +
+                " " +
+                t.file_path +
+                (t.symbol ? " · " + t.symbol : "") +
+                " — " +
+                t.expected_change +
+                " " +
+                t.reason,
+            ),
+          );
+          section(
+            "Implementation steps",
+            plan.implementation_steps?.map((s) => s.text),
+            true,
+          );
+          section("Regression tests", plan.regression_tests);
+          section("Edge cases", plan.edge_cases);
+          section("Risks", plan.risks);
+        }
+        if (data.test_commands?.length) {
+          panel.append(el("h3", "", "Testing commands"));
+          md.push("## Testing commands (not run)");
+          for (const c of data.test_commands) {
+            const where = "Working directory · " + (c.working_directory || ".");
+            panel.append(
+              el(
+                "div",
+                "box",
+                el("p", "small", where),
+                el(
+                  "div",
+                  "row between wrap",
+                  el("code", "", c.command),
+                  copy("Copy", c.command),
+                ),
+                el("small", "", c.status + " · Not executed by the agent"),
+              ),
+            );
+            md.push(
+              where + " — " + c.status,
+              "\x60\x60\x60sh\n" + c.command + "\n\x60\x60\x60",
+            );
+          }
+        }
+        section("Limitations", [
+          ...(data.limitations || []),
+          data.partial_tree ? "Repository tree was incomplete." : "",
+        ]);
+        const refs = disclosure(
+          "Source evidence · " + (data.evidence || []).length,
+        );
+        if (data.evidence?.length) md.push("## Source evidence");
+        for (const e of data.evidence || []) {
+          const title =
+            e.id +
+            " · " +
+            e.path +
+            ":" +
+            e.start +
+            "–" +
+            e.end +
+            (e.symbol ? " · " + e.symbol : "");
+          const usedBy = [
+            ...(plan.implementation_steps || []).flatMap((s, i) =>
+              s.evidence.includes(e.id) ? ["Step " + (i + 1)] : [],
+            ),
+            ...(plan.target_files || [])
+              .filter((t) => t.evidence.includes(e.id))
+              .map((t) => t.file_path),
+          ];
+          const pinned =
+            "https://github.com/" +
+            item.repo_full_name +
+            "/blob/" +
+            encodeURIComponent(e.sha) +
+            "/" +
+            e.path.split("/").map(encodeURIComponent).join("/") +
+            "#L" +
+            e.start +
+            "-L" +
+            e.end;
+          refs.append(
+            link(title, pinned),
+            el("p", "small", e.sha.slice(0, 10) + " · " + usedBy.join(", ")),
+            el("pre", "", e.snippet),
+          );
+          md.push("- [" + title + "](" + pinned + ") " + usedBy.join(", "));
+        }
+        if (status !== "grounded")
+          panel.append(
+            button("Retry analysis", () => openPlan(item, action, true)),
+          );
+        panel.append(
+          el(
+            "div",
+            "row wrap",
+            copy("Copy as Markdown", md.join("\n\n")),
+            copy("Copy JSON", JSON.stringify(data, null, 2)),
+          ),
+        );
+        if (data.evidence?.length) panel.append(refs);
+        panel.append(
+          raw("Performance & diagnostics", data.performance || {}),
+          raw("Raw JSON", data),
+        );
+      }
+      let showing;
+      const plans = new WeakMap();
+      async function openPlan(item, b, retry = false) {
+        showing = item;
+        if (!drawer.open) drawer.showModal();
+        drawer.scrollTop = 0;
+        if (retry) plans.delete(item);
+        if (!plans.has(item)) {
+          const work = request(
+            "/patch-plan",
+            {
+              repo_full_name: item.repo_full_name,
+              issue_number: item.issue_number,
+            },
+            null,
+            180000,
+          );
+          plans.set(item, work);
+        }
+        const loading = el("div", "loading");
+        loading.setAttribute("role", "status");
+        wait(loading, "Preparing patch plan…");
+        panel.replaceChildren(loading);
+        b.textContent = "Preparing…";
+        b.disabled = true;
+        try {
+          const data = await plans.get(item);
+          b.textContent = "View patch plan";
+          if (showing === item) present(item, data, b);
+        } catch (err) {
+          plans.delete(item);
           b.textContent = "Retry patch plan";
+          if (showing === item)
+            panel.replaceChildren(
+              el("p", "error", err.message),
+              button("Retry", () => openPlan(item, b)),
+            );
+        } finally {
           b.disabled = false;
         }
       }
