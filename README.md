@@ -2,6 +2,10 @@
 
 Search public GitHub issues, verify availability, then select one issue for a source-backed patch proposal. The FastAPI app uses PostgreSQL with pgvector, Redis, Gemini and a vanilla JavaScript dashboard. No repository checkout, test execution or write access to GitHub is needed.
 
+## Upgrade an existing V2 instance
+
+Keep the current DATABASE_URL and REDIS_URL. Run `python -m pip install -r requirements.txt` in the active environment, restart Uvicorn and refresh the dashboard. This performance update requires no database migration on a working V2 installation. Redis is required for repository jobs. See [measured latency and query plans](PERFORMANCE.md).
+
 ## Run locally
 
 Use Python 3.11, libpq, Docker Compose, a GitHub token with public read access and a Gemini API key. Store GITHUB_TOKEN and GEMINI_API_KEY in an untracked .env file. The optional LLM_MODEL and FALLBACK_LLM_MODEL settings select generation models available to your account.
@@ -38,7 +42,14 @@ flowchart TD
   S --> Q[Typed query planner]
   U[POST /chat] --> Q
   Q --> L[GitHub issue and active repository search]
-  Q --> C[PostgreSQL cached retrieval]
+  Q --> C[Interactive pool and parallel BM25 and cosine]
+  J[POST /repos/sync] --> K[Redis job record and repository lease]
+  K --> W[Two local indexing workers]
+  W --> DB[Background pool and bulk upserts]
+  DB --> C
+  W --> K
+  UI[Dashboard polling] --> K
+  V -->|Changed issue details| DB
   L --> I[Deduplicate and index by GitHub node ID]
   C --> H[BM25 and cosine RRF]
   I --> H
@@ -77,6 +88,12 @@ curl -s http://localhost:8000/patch-plan -H 'Content-Type: application/json' \
 
 Additional request controls include required, repo_full_name, exclude_repos, max_age_days, difficulty, max_per_repo and adaptive_weights. Provenance distinguishes github_search, search_cache and postgres. Verification always uses fresh calls. An empty response can indicate insufficient evidence, quota exhaustion or strict filters. Inspect diagnostics for rejection counts and channel scores.
 
+## Indexing and progress
+
+POST /repos/sync returns a job_id and status. GET /repos/jobs/{job_id} returns queued, running, completed or failed, stage, fetched, processed, skipped, embedded, queued_at, started_at, completed_at, elapsed_seconds and error. Duplicate active submissions reuse the job ID. POST /repos/jobs/{job_id}/retry creates a fresh attempt for a failed job. Completion covers the requested page budget. If has_more is true, Index Repo resumes from the saved cursor. Processed counts saved changes. Skipped includes unchanged results. Embedded counts generated vectors.
+
+The dashboard polls every 1.5 seconds and pauses after five minutes or a network error. Check status resumes polling. Stop waiting cancels the browser request. For chat and patch plans, send a unique X-Request-ID and poll GET /progress/{request_id} for active stages on that process. Completed timings appear in diagnostics.performance for chat and performance for plans and jobs. Durations are cumulative per stage and overlap across threads. Do not sum them to estimate wall time.
+
 ## Retrieval and operating costs
 
 [Issue retrieval](src/retrieval/hybrid_search.py) keeps PostgreSQL full-text search available with baseline=True. A GIN-indexed JSONB histogram stores case-folded technical terms with triple title frequency. The trigger tokenizes only changed documents in linear input time plus index maintenance. PostgreSQL avoids a separate index service and keeps updates transactional. BM25 uses k1=1.2 and b=0.75 with document frequency, count and average length across all indexed issues. Each query scans N lengths and checks Q terms against matching documents, then ranks matching rows. No corpus retokenization occurs.
@@ -91,9 +108,10 @@ Install the optional analysis dependencies below for full unittest discovery. Se
 
 ```sh
 docker run --rm -d --name triage-v2-tests -p 127.0.0.1:55439:5432 -e POSTGRES_PASSWORD=local_test pgvector/pgvector:pg16
+docker run --rm -d --name triage-v2-test-redis -p 127.0.0.1:56389:6379 redis:7-alpine
 docker exec triage-v2-tests pg_isready -U postgres
-DATABASE_URL=postgresql://postgres:local_test@127.0.0.1:55439/postgres TRIAGE_TEST_DB=1 GITHUB_TOKEN=dummy python -m unittest discover
-docker stop triage-v2-tests
+DATABASE_URL=postgresql://postgres:local_test@127.0.0.1:55439/postgres TRIAGE_TEST_DB=1 REDIS_URL=redis://localhost:56389/0 TRIAGE_TEST_REDIS=1 GITHUB_TOKEN=dummy python -m unittest discover
+docker stop triage-v2-tests triage-v2-test-redis
 ```
 
 See [implementation notes](IMPLEMENTATION_PLAN.md), [known limitations](KNOWN_LIMITATIONS.md) and [change history](CHANGELOG.md).
