@@ -7,6 +7,7 @@ import numpy as np
 import psycopg
 
 from src.agent.schemas import ChatRequest
+from src.embeddings import dimensions, identity
 from src.ingestion.sync_worker import index_nodes
 
 
@@ -43,7 +44,9 @@ class Database(unittest.TestCase):
             self.c.execute(Path("db/" + f + ".sql").read_text())
         self.embed = patch("src.ingestion.sync_worker.get_embedder").start()
         self.addCleanup(patch.stopall)
-        self.embed.return_value.encode.return_value = np.ones((1, 768))
+        self.embed.return_value.encode_documents.return_value = np.ones(
+            (1, dimensions())
+        )
 
     def test_sync(self):
         n = node()
@@ -59,7 +62,7 @@ class Database(unittest.TestCase):
             self.c.execute("select state,assignees from issues").fetchall(),
             [("CLOSED", ["dev"])],
         )
-        self.embed.return_value.encode.assert_called_once()
+        self.embed.return_value.encode_documents.assert_called_once()
         self.assertEqual(ChatRequest(message="test", repo_size="any").repo_size, "any")
 
 
@@ -87,14 +90,20 @@ class Retrieval(Database):
         index_nodes(self.c, [n])
 
         def search(q, **kw):
-            return hybrid_search(q, query_vec=[1.0] * 768, conn=self.c, **kw)
+            return hybrid_search(
+                q,
+                query_vec=[1.0] * dimensions(),
+                vector_version=identity(),
+                conn=self.c,
+                **kw,
+            )
 
         for term in n["body"].split() + ["HTTP_429"]:
             self.assertIn("bm25", search(term, repo_size="any")[0]["channels"])
         self.assertFalse(search("asyncio"))
         import math
 
-        hit = search("asyncio", repo_size="any", profile_vec=[1.0] * 768)[0]
+        hit = search("asyncio", repo_size="any", profile_vec=[1.0] * dimensions())[0]
         self.assertAlmostEqual(
             hit["channels"]["bm25"]["score"], math.log(4 / 3) * 3 * 2.2 / 4.2
         )
@@ -124,12 +133,12 @@ class Skills(unittest.TestCase):
             for x in ["React", "Python"]
         ]
         with patch("src.ingestion.skills.get_embedder") as e:
-            e.return_value.encode.return_value = np.eye(2)
+            e.return_value.encode_documents.return_value = np.eye(2)
             data = dict(repositories=dict(nodes=repos), pullRequests=dict(nodes=[]))
             items = clusters(data)
             self.assertEqual(select(items, "python")[0]["vector"], [0.0, 1.0])
             self.assertEqual(len(select(clusters(data, items), "recommend")), 2)
-            e.return_value.encode.assert_called_once()
+            e.return_value.encode_documents.assert_called_once()
             self.assertFalse(select([], "backend"))
 
 
@@ -352,9 +361,12 @@ class Workflow(unittest.TestCase):
             ),
             patch("src.ingestion.live.Github.request", request),
             patch("src.ingestion.sync_worker.get_embedder") as e,
-            patch("src.retrieval.hybrid_search.embed_query", return_value=[1.0] * 768),
+            patch(
+                "src.retrieval.hybrid_search.embed_query",
+                return_value=[1.0] * dimensions(),
+            ),
         ):
-            e.return_value.encode.return_value = np.ones((1, 768))
+            e.return_value.encode_documents.return_value = np.ones((1, dimensions()))
             client = TestClient(app)
             for current in ["live", "both", "offline"]:
                 mode[0] = current
@@ -371,7 +383,7 @@ class Workflow(unittest.TestCase):
                     len(data["recommendations"][0]["provenance"]),
                     2 if current == "both" else 1,
                 )
-            e.return_value.encode.assert_called_once()
+            e.return_value.encode_documents.assert_called_once()
 
 
 class Rank(unittest.TestCase):
@@ -508,6 +520,7 @@ class Constraints(unittest.TestCase):
 class Cursor(unittest.TestCase):
     def test_resume(self):
         from uuid import uuid4
+
         from src.config import settings
         from src.ingestion.sync_worker import sync_repo
 
