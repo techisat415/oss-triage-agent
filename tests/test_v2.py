@@ -305,14 +305,28 @@ class Grounding(unittest.TestCase):
                     Verification(issue_id="x", status="verified_actionable"),
                     dict(r["issue"], repository=r),
                 ),
-            ),
+            ) as verified,
             patch("src.agent.planning.retrieve", return_value=([e], *ctx)),
             patch("src.agent.planning.draft", return_value=bad) as mock,
         ):
-            self.assertEqual(patch_plan(s)["status"], "abstained")
+            self.assertEqual(patch_plan(s)["status"], "insufficient_evidence")
             self.assertEqual(mock.call_count, 2)
+            mock.return_value = p
+            self.assertEqual(patch_plan(s)["status"], "insufficient_evidence")
+            verified.return_value[1]["title"] = "restore returns no state"
+            p.observed.text = "restore is empty"
+            p.implementation_steps[0].text = "Return saved state from restore"
+            p.target_files[0].expected_change = "Return the saved state"
+            p.regression_tests = ["Assert restore returns saved state"]
             mock.side_effect = [bad, p]
             self.assertEqual(patch_plan(s)["status"], "grounded")
+            mock.side_effect = None
+            p.implementation_steps[0].text = "Review compatibility"
+            self.assertEqual(patch_plan(s)["status"], "partially_grounded")
+            for text in ("Call `invented()`", "Run npm test", "Change missing.py"):
+                p.implementation_steps[0].text = text
+                with self.assertRaises(ValueError):
+                    validate(p, s, sha, [e], *ctx)
 
 
 @unittest.skipUnless(os.getenv("TRIAGE_TEST_DB"), "requires disposable database")

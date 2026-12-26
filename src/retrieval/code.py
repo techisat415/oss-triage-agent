@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import importlib
 import math
+import posixpath
 import re
 from collections import Counter
 from functools import lru_cache
@@ -43,6 +44,7 @@ CONFIG = {
     "go.mod",
     "Makefile",
     "CONTRIBUTING.md",
+    "README.md",
 }
 KINDS = set(
     "function_definition function_declaration class_definition class_declaration method_definition method_declaration interface_declaration struct_specifier class_specifier struct_item function_item type_spec trait_item".split()
@@ -73,6 +75,7 @@ def test_file(path):
 
 
 def words(text):
+    text = re.sub(r"(?i)\b(?:java|type)script\b", lambda m: m[0].lower(), text)
     return set(
         tokens(text)
         + re.findall(r"[a-z0-9]{3,}", re.sub("([a-z])([A-Z])", r"\1 \2", text).lower())
@@ -172,16 +175,87 @@ def semantic(chunks, query):
     return model.encode_documents(docs) @ model.encode_query(query[:3000])
 
 
+def intent(query):
+    title = query.splitlines()[0] if query else ""
+    focus = words(title) - set(
+        "support add fix use should does new app apps using".split()
+    )
+    js = bool(
+        (focus | words(query[:1200]))
+        & {"javascript", "typescript", "js", "ts", "bun", "nodejs"}
+    )
+    if not focus:
+        focus.update(words(query[:400]))
+    if js:
+        focus.update(
+            ("js", "ts", "jsx", "tsx", "bun", "node", "javascript", "typescript")
+        )
+    return focus
+
+
+def overlap(a, b):
+    if (
+        test_file(a.path) == test_file(b.path)
+        and a.snippet.strip() == b.snippet.strip()
+    ):
+        return True
+    common = min(a.end, b.end) - max(a.start, b.start) + 1
+    return a.path == b.path and common >= 0.6 * min(
+        a.end - a.start + 1, b.end - b.start + 1
+    )
+
+
+def references(path, source, files):
+    # Resolve only tracked paths in the pinned tree, never arbitrary URLs or scripts.
+    directory = posixpath.dirname(path)
+    for match in re.finditer(
+        r"""(?:from\s+|import\s*\(?|require\s*\(|^|[\s'"])(?:['"])?([.\w/-]+)(?=['"\s]|$)""",
+        source[:32000],
+    ):
+        name = match[1]
+        if "." not in name and not match[0].startswith(("import", "from", "require")):
+            continue
+        base = posixpath.normpath(posixpath.join(directory, name))
+        for candidate in (base, name, base.replace(".", "/")):
+            for suffix in ("", ".ts", ".js", ".tsx", ".py", "/index.ts", "/index.js"):
+                target = candidate + suffix
+                if target != path and target in files:
+                    yield target
+                    break
+
+
 @measured("code_retrieval")
 def retrieve(api, repo, sha, query):
     root = "repos/" + repo
     tree = api.request(root + "/git/trees/" + sha, {"recursive": "1"}, ttl=600)
     signals = words(query)
+    focus = intent(query)
+    js = "javascript" in focus
 
+    @lru_cache(None)
     def score(p):
-        return (
-            100 if p in query else 40 if PurePosixPath(p).name in query else 0
-        ) + len(words(p) & signals)
+        path = PurePosixPath(p)
+        parts = words(p) | {path.suffix[1:].lower(), path.stem.lower()}
+        weight = 100 if p in query else 40 if path.name in query else 0
+        weight += 5 * len(parts & focus) + min(4, len(parts & signals))
+        if js and parts & {
+            "bun",
+            "node",
+            "js",
+            "ts",
+            "jsx",
+            "tsx",
+            "javascript",
+            "typescript",
+        }:
+            weight += 12 if parts & {"bindings", "binding", "sdk"} else 3
+        if (
+            parts & {"android", "vscode", "editor", "examples", "tools", "java"} - focus
+        ) and weight < 40:
+            weight -= 9
+        if path.name in CONFIG and weight < 40 and not (js and parts & {"node", "bun"}):
+            weight -= 4 * p.count("/")
+        return weight
 
     entries = list(tree["tree"])
     if tree["truncated"]:
@@ -204,7 +278,7 @@ def retrieve(api, repo, sha, query):
         x["path"]: x
         for x in entries
         if x["type"] == "blob"
-        and x.get("size", 0) <= 250000
+        and x.get("size", 0) <= 1000000
         and not re.search(
             r"(^|/)(vendor|dist|build|node_modules|target|generated)/|\.min\.|lock\.json|\.lock$",
             x["path"],
@@ -231,7 +305,10 @@ def retrieve(api, repo, sha, query):
             or x["path"] in query
         )
     }
-    ordered = sorted(files, key=lambda p: (-score(p), len(p), p))
+    ordered = sorted(
+        (p for p in files if files[p].get("size", 0) <= 250000),
+        key=lambda p: (-score(p), len(p), p),
+    )
     tests = [p for p in ordered if test_file(p)]
     configs = [
         p
@@ -260,37 +337,99 @@ def retrieve(api, repo, sha, query):
                     sources[path] = text
                     chunks.extend(parse(repo, sha, path, text))
 
-    load(ordered[:5] + tests[:2] + configs[:3])
+    def config(p):
+        return PurePosixPath(p).name in CONFIG or ".github/workflows/" in p
+
+    configs.sort(key=lambda p: (-score(p), p.endswith(".md"), len(p)))
+    implementations = [p for p in ordered if not test_file(p) and not config(p)]
+    load(implementations[:4] + tests[:2] + configs[:3])
+    linked = set()
+    manifest_refs = {
+        target
+        for path in sources
+        if path.endswith("package.json")
+        for target in references(path, sources[path], files)
+    }
+    manifests = {path for path in sources if path.endswith("package.json")}
+
+    # Runtime aliases in a path do not make unrelated graph nodes relevant.
+    symbol_terms = focus - {"node"} if js and "node" not in signals else focus
+
+    def symbol_hits(c):
+        return len(words(c.symbol or "") & symbol_terms)
 
     def priority(c):
         return (
             score(c.path)
+            + 8 * (c.path in linked)
+            + 16 * (c.path in manifest_refs)
+            + 15 * (c.path in manifests)
+            + 7 * symbol_hits(c)
+            + 3 * len(words(c.snippet[:2000]) & symbol_terms)
+            - 6 * (c.kind == "import")
             + 20 * int(bool(c.symbol and c.symbol.lower() in signals))
             + len(words(c.snippet) & signals)
         )
 
+    seeds = sorted(sources, key=score, reverse=True)[:6]
     refs = set()
-    for c in sorted(chunks, key=priority, reverse=True)[:4]:
-        refs.update(words(c.snippet))
-        refs.update(
-            words(" ".join(x for x in sources[c.path].splitlines() if "import" in x))
-        )
-    related = sorted(
-        (
-            p
-            for p in ordered
-            if p not in sources and words(PurePosixPath(p).stem) & refs
-        ),
-        key=lambda p: -len(words(p) & refs),
-    )
-    load(related[:3])
+    for path in seeds:
+        refs.update(words(sources[path][:2000]))
+    # Missing local entry points, tests or definitions make the first pass incomplete.
+    for _ in range(2):
+        pending = sorted(manifest_refs - sources.keys() - linked)
+        if (
+            not pending
+            and any(
+                c.symbol and c.symbol.lower() in focus and not test_file(c.path)
+                for c in chunks
+            )
+            and any(test_file(c.path) and symbol_hits(c) for c in chunks)
+        ):
+            break
+        for path in seeds:
+            for target in references(path, sources[path], files):
+                if (
+                    target not in sources
+                    and target not in pending
+                    and target not in linked
+                ):
+                    pending.append(target)
+        if (
+            not pending
+            and not linked
+            and not any(c.symbol and words(c.symbol) & focus for c in chunks)
+        ):
+            pending = [
+                p
+                for p in ordered
+                if p not in sources
+                and words(PurePosixPath(p).stem) & refs
+                and score(p) > 0
+            ]
+        if not pending or len(linked) >= 4:
+            break
+        batch = sorted(
+            pending, key=lambda p: (p in manifest_refs, score(p)), reverse=True
+        )[: 4 - len(linked)]
+        linked.update(batch)
+        load(batch)
+        seeds = [p for p in batch if p in sources]
     # Reserve space for tests and build metadata even when a large class dominates.
-    ordered_chunks = sorted(chunks, key=priority, reverse=True)
+    ordered_chunks = []
+    counts = Counter()
+    for c in sorted(chunks, key=priority, reverse=True):
+        if counts[c.path] >= 10 or any(overlap(c, x) for x in ordered_chunks):
+            continue
+        counts[c.path] += 1
+        ordered_chunks.append(c)
+        if len(ordered_chunks) >= 64:
+            break
     reserved = [c for c in ordered_chunks if test_file(c.path)][:6] + [
         c for c in ordered_chunks if c.path in configs
     ][:5]
     chunks = [c for c in ordered_chunks if c not in reserved][
-        : 64 - len(reserved)
+        : 40 - len(reserved)
     ] + reserved
     if not chunks:
         raise ValueError("No readable source")
@@ -324,25 +463,51 @@ def retrieve(api, repo, sha, query):
     ranked = fuse(
         channels, {"symbol": 4, "path": 2, "test_context": 0.2, "calls": 0.65}
     )
+
+    def adjusted(row):
+        c = chunks[row[0]]
+        return (
+            row[1]["rrf_score"]
+            + 0.003 * max(-10, min(25, score(c.path)))
+            + 0.008 * (c.path in linked)
+            + 0.02 * min(3, symbol_hits(c))
+            + 0.04 * (c.path in manifests | manifest_refs)
+            - 0.03 * (c.kind == "import")
+        )
+
+    ranked.sort(key=adjusted, reverse=True)
     selected = []
     budget = 24000
-    for group_index, group in enumerate(
-        [
-            lambda c: True,
-            lambda c: test_file(c.path),
-            lambda c: c.path in configs,
-            lambda c: True,
-        ]
-    ):
+    groups = [
+        lambda c: True,
+        lambda c: c.path in manifests,
+        lambda c: c.path in manifest_refs and "example" in c.path,
+        lambda c: c.path in manifest_refs and "example" not in c.path,
+        lambda c: test_file(c.path) and (not manifest_refs or score(c.path) >= 5),
+        lambda c: c.path in configs,
+        lambda c: True,
+    ]
+    for group_index, group in enumerate(groups):
         for i, s in ranked:
             c = chunks[i]
             if (
                 not group(c)
-                or len(c.snippet) > budget
-                or any(
-                    x.path == c.path and x.start == c.start and x.end == c.end
-                    for x in selected
+                or (
+                    score(c.path) < 0
+                    and c.path not in linked
+                    and not words(c.symbol or "") & focus
+                    and ranked
+                    and score(chunks[ranked[0][0]].path) > 0
                 )
+                or (
+                    manifest_refs
+                    and score(c.path) < 5
+                    and c.path not in linked
+                    and not symbol_hits(c)
+                )
+                or sum(x.path == c.path for x in selected) >= 4
+                or len(c.snippet) > budget
+                or any(overlap(x, c) for x in selected)
             ):
                 continue
             if len(selected) >= 12:
@@ -357,6 +522,38 @@ def retrieve(api, repo, sha, query):
                 )
             )
             budget -= len(c.snippet)
-            if group_index < 3:
+            if group_index < len(groups) - 1:
                 break
     return selected, sources, paths, tree["truncated"]
+
+
+def additional_evidence(repo, sha, query, sources, evidence):
+    """Try omitted definitions once without another network or embedding round."""
+    terms = intent(query)
+    candidates = [
+        c
+        for path, source in sources.items()
+        for c in parse(repo, sha, path, source)
+        if c.symbol
+        and words(c.symbol) & terms
+        and not any(overlap(c, e) for e in evidence)
+    ][:64]
+    if not candidates:
+        return []
+    scores = bm25(candidates, words(query))
+    extra = []
+    remaining = 24000 - sum(len(e.snippet) for e in evidence)
+    for c, _ in sorted(zip(candidates, scores, strict=True), key=lambda pair: -pair[1]):
+        if len(c.snippet) <= remaining and not any(overlap(c, e) for e in extra):
+            extra.append(
+                c.model_copy(
+                    update={
+                        "id": f"E{len(evidence) + len(extra) + 1}",
+                        "methods": ["symbol", "bm25"],
+                    }
+                )
+            )
+            remaining -= len(c.snippet)
+            if len(extra) == 2:
+                break
+    return extra
