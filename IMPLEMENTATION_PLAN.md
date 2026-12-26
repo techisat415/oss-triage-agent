@@ -26,3 +26,5 @@ The original chat loop trusts model tool ordering, searches only stored issues a
 5. Eight tests passed. Unknown API results or ambiguous claims prevent verification. Discussion volume is no longer a penalty.
 
 6. Ten tests passed after adding the missing Python grammar. Parsed deep symbols in eight languages and bounded reads on a 503-file fixture. GraphQL documents parse syntactically.
+
+7. Eleven tests passed including false paths, IDs, symbols, snippets, revisions, ranges and repeated invalid drafts. Commands are derived separately and always unverified.

@@ -28,3 +28,29 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     reply: str
     tool_calls_executed: List[str] = Field(default_factory=list)
+
+class Claim(BaseModel):
+    text:str=Field(min_length=1)
+    evidence:list[str]=Field(min_length=1)
+
+class Modification(TargetFile):
+    action:Literal["edit","create"]
+    symbol:Optional[str]=None
+    evidence:list[str]=Field(min_length=1)
+    expected_change:str=Field(min_length=1)
+
+class GroundedPlan(BaseModel):
+    repo_full_name:str
+    issue_number:int
+    sha:str
+    issue_summary:str
+    observed:Claim
+    expected:str
+    hypothesis:Claim
+    target_files:list[Modification]=Field(min_length=1)
+    implementation_steps:list[Claim]=Field(min_length=1)
+    existing_tests:list[str]
+    regression_tests:list[str]
+    edge_cases:list[str]
+    risks:list[str]
+    unresolved_questions:list[str]

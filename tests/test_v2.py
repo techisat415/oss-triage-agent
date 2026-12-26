@@ -112,3 +112,29 @@ class Code(unittest.TestCase):
             evidence,*_=retrieve(api,"o/r","a"*40,"src/cache.py restore")
         self.assertTrue({"src/cache.py","tests/test_cache.py"}<={e.path for e in evidence})
         self.assertLess(api.request.call_count,16)
+
+class Grounding(unittest.TestCase):
+    def test_validation(self):
+        from src.agent.planning import Selection,GroundedPlan,parse,validate,patch_plan,commands
+        s=Selection(repo_full_name="outside/new",issue_number=7)
+        sha="a"*40
+        source="def restore(): pass"
+        e=parse(s.repo_full_name,sha,"a.py",source)[0].model_copy(update={"id":"E1"})
+        claim=dict(text="proposal",evidence=["E1"])
+        p=GroundedPlan(**s.model_dump(),sha=sha,issue_summary="test",observed=claim,expected="x",hypothesis=claim,
+          target_files=[dict(file_path="a.py",action="edit",symbol="restore",reason="x",expected_change="x",evidence=["E1"])],
+          implementation_steps=[claim],existing_tests=[],regression_tests=[],risks=[],unresolved_questions=[],edge_cases=[])
+        ctx=[{"a.py":source},{"a.py"},False]
+        validate(p,s,sha,[e],*ctx)
+        for field,value in [("file_path","b.py"),("symbol","fake"),("evidence",["E9"]),("action","create")]:
+            bad=p.model_copy(deep=True)
+            setattr(bad.target_files[0],field,value)
+            with self.assertRaises(ValueError):validate(bad,s,sha,[e],*ctx)
+        for change in [dict(start=0),dict(sha="fake"),dict(snippet="other")]:
+            with self.assertRaises(ValueError):validate(p,s,sha,[e.model_copy(update=change)],*ctx)
+        self.assertIn("unverified",commands([e.model_copy(update=dict(path="pytest.ini"))])[0]["status"])
+        from src.agent.verification import Verification
+        r=available()
+        with patch("src.agent.planning.verify",return_value=(Verification(issue_id="x",status="verified_actionable"),dict(r["issue"],repository=r))),patch("src.agent.planning.retrieve",return_value=([e],*ctx)),patch("src.agent.planning.draft",return_value=bad) as mock:
+            self.assertEqual(patch_plan(s)["status"],"abstained")
+            self.assertEqual(mock.call_count,2)
