@@ -9,6 +9,7 @@ from time import monotonic
 from src.agent.schemas import ChatRequest, ChatResponse
 from src.agent.verification import Selection, verify
 from src.database import connection
+from src.embeddings import identity
 from src.ingestion.live import Github, discover, fits, plan_search
 from src.ingestion.skills import profile
 from src.ingestion.sync_worker import index_nodes
@@ -113,6 +114,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
             limit=100,
             diagnostics=stats,
             adaptive=req.adaptive_weights,
+            vector_version=identity(),
         )
         diag["channels"].append(stats)
         return rows
@@ -147,7 +149,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                     n["updatedAt"].replace("Z", "+00:00")
                 ).timestamp()
             ]
-            if delta and index_nodes(None, delta):
+            if delta and index_nodes(None, delta, diagnostics=diag):
                 rows = search(query)
         candidates = []
         for c in rows:
@@ -284,6 +286,15 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
         if api.errors
         else ""
     )
+    if diag["channels"][-1].get("dense_unavailable"):
+        notice += "Dense embeddings unavailable. Using BM25 only. "
+        diag["degraded"] = "bm25_only"
+    elif diag.get("ingestion_embedding_error"):
+        notice += "New issue embeddings unavailable. New issues can match lexically. "
+        diag["degraded"] = "partial_embeddings"
+    elif output and all(set(x["channels"]) == {"bm25"} for x in output):
+        diag["degraded"] = "lexical_matches"
+        notice += "Only BM25 matches qualified. "
     reply = notice + (
         "\n".join(
             f"{x['repo_full_name']}#{x['issue_number']} {x['title']}" for x in output

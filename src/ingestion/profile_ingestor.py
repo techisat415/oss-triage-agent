@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import json
 from collections import Counter
 
 import httpx
-import psycopg
 import redis
-from pgvector.psycopg import register_vector
 
 from src.config import settings
-from src.retrieval.hybrid_search import get_embedder
 
 redis_client = redis.from_url(
     settings.redis_url,
@@ -128,20 +124,10 @@ def ingest_github_profile(github_username: str) -> dict:
     preferences_summary = (
         " | ".join(summary_parts) or f"Active in {', '.join(top_skills)}"
     )
-    embed_input = f"Skills: {', '.join(top_skills)}. {preferences_summary}"
+    from src.ingestion.skills import clusters, persist_profile
 
-    embedder = get_embedder()
-    profile_vec = embedder.encode(embed_input, normalize_embeddings=True).tolist()
-
-    from src.ingestion.skills import clusters
-
-    with psycopg.connect(settings.database_url) as conn:
-        old = conn.execute(
-            "SELECT preferences_json FROM developer_profiles WHERE username=%s",
-            (github_username,),
-        ).fetchone()
     prefs_obj = {
-        "clusters": clusters(user_data, old[0].get("clusters", []) if old else []),
+        "clusters": clusters(user_data, encode=False),
         "interests": [
             r["nameWithOwner"]
             for r in (user_data.get("starredRepositories") or {}).get("nodes", [])
@@ -152,33 +138,9 @@ def ingest_github_profile(github_username: str) -> dict:
         "source": "github_auto_ingest",
     }
 
-    with psycopg.connect(settings.database_url) as conn:
-        register_vector(conn)
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO developer_profiles (username, skills, preferences_json, profile_embedding, updated_at)
-                VALUES (%s, %s, %s::jsonb, %s, NOW())
-                ON CONFLICT (username) DO UPDATE SET
-                    skills = EXCLUDED.skills,
-                    preferences_json = EXCLUDED.preferences_json,
-                    profile_embedding = EXCLUDED.profile_embedding,
-                    updated_at = NOW()
-                """,
-                (github_username, top_skills, json.dumps(prefs_obj), profile_vec),
-            )
-        conn.commit()
-    from src.ingestion.skills import load_profile
-
-    load_profile.cache_clear()
-
-    try:
-        redis_client.setex(
-            f"dev_profile:{github_username}", 86400 * 7, json.dumps(prefs_obj)
-        )
-    except redis.RedisError:
-        pass
+    error = persist_profile(github_username, top_skills, prefs_obj)
     return {
+        "embedding_error": error,
         "username": github_username,
         "inferred_skills": top_skills,
         "preferences_summary": preferences_summary,

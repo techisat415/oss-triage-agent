@@ -119,6 +119,12 @@ def submit(owner, name, max_pages=2):
 
 def failure(exc):
     if isinstance(exc, EmbeddingFailure):
+        if str(exc) == "daily_quota_exhausted":
+            return "Gemini daily embedding quota exhausted. Text saved. Retry after the reset."
+        if str(exc) == "transient_rate_limit":
+            return "Gemini embedding rate limit. Text saved. Retry later."
+        if str(exc) == "local_model_unavailable":
+            return "Local embedding model unavailable. Text saved. Check dependencies and model cache."
         return (
             "Embedding service unavailable. Text saved. Retry to complete embeddings."
         )

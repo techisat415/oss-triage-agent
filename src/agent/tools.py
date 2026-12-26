@@ -3,17 +3,10 @@ from __future__ import annotations
 import json
 from typing import List
 
-import psycopg
-import redis
 from google.genai import types
-from pgvector.psycopg import register_vector
 
 from src.agent.llm import generate_with_fallback, get_gemini_client
 from src.agent.schemas import PatchPlan
-from src.config import settings
-from src.retrieval.hybrid_search import get_embedder
-
-redis_client = redis.from_url(settings.redis_url, decode_responses=True)
 
 
 def update_developer_memory(
@@ -21,34 +14,15 @@ def update_developer_memory(
     skills: List[str],
     preferences_summary: str,
 ) -> str:
-    embedder = get_embedder()
-    profile_text = f"Skills: {', '.join(skills)}. Preferences: {preferences_summary}"
-    profile_vec = embedder.encode(profile_text, normalize_embeddings=True).tolist()
+    from src.ingestion.skills import persist_profile
 
     prefs_obj = {"skills": skills, "summary": preferences_summary}
-    redis_client.setex(f"dev_profile:{username}", 86400 * 7, json.dumps(prefs_obj))
-
-    with psycopg.connect(settings.database_url) as conn:
-        register_vector(conn)
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO developer_profiles (username, skills, preferences_json, profile_embedding, updated_at)
-                VALUES (%s, %s, %s::jsonb, %s, NOW())
-                ON CONFLICT (username) DO UPDATE SET
-                    skills = EXCLUDED.skills,
-                    preferences_json = EXCLUDED.preferences_json,
-                    profile_embedding = EXCLUDED.profile_embedding,
-                    updated_at = NOW()
-                """,
-                (username, skills, json.dumps(prefs_obj), profile_vec),
-            )
-        conn.commit()
-    from src.ingestion.skills import load_profile
-
-    load_profile.cache_clear()
-
-    return json.dumps({"status": "saved", "username": username, "profile": prefs_obj})
+    error = persist_profile(username, skills, prefs_obj)
+    return json.dumps(
+        dict(
+            status="saved", username=username, profile=prefs_obj, embedding_error=error
+        )
+    )
 
 
 def search_live_issues(

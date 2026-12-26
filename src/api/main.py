@@ -26,9 +26,9 @@ from src.retrieval.hybrid_search import get_embedder
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    print("Warming up embedding model...")
+    print("Configuring embedding provider...")
     get_embedder()
-    print("Embedder ready.")
+    print("Provider ready. Model loads on first use.")
     try:
         yield
     finally:
@@ -110,6 +110,7 @@ def onboard_github_profile(
 
     return {
         "status": "onboarded",
+        "embedding_error": result.get("embedding_error"),
         "username": result["username"],
         "inferred_skills": result["inferred_skills"],
         "preferences_summary": result["preferences_summary"],

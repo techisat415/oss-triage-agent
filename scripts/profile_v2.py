@@ -11,6 +11,7 @@ import psycopg
 
 from src.agent.loop import ChatRequest, recommend
 from src.config import settings
+from src.embeddings import dimensions, identity
 from src.retrieval.hybrid_search import embed_query, get_embedder, hybrid_search
 
 mode = sys.argv[1]
@@ -59,7 +60,7 @@ wrap(
         "github" if request.url.host == "api.github.com" else "other_http"
     ),
 )
-wrap(get_embedder().client.models.__class__, "embed_content", "embedding")
+wrap(get_embedder().__class__, "infer", "embedding")
 query = "asyncio timeout"
 if mode == "explain":
     vec = embed_query(query)
@@ -82,10 +83,12 @@ if mode == "explain":
             def cursor(self, **kwargs):
                 return c.cursor(**kwargs)
 
-        hybrid_search(query, repo_size="any", conn=Explain(), query_vec=vec)
-        Explain().execute(
-            "SELECT id FROM issues WHERE state='OPEN' AND cardinality(assignees)=0 ORDER BY embedding <=> %s::vector LIMIT 100",
-            (vec,),
+        hybrid_search(
+            query,
+            repo_size="any",
+            conn=Explain(),
+            query_vec=vec,
+            vector_version=identity(),
         )
 elif mode in ("read", "chat"):
     for i in range(int(sys.argv[2])):
@@ -109,18 +112,22 @@ elif mode in ("read", "chat"):
 if mode == "hnsw":
     with psycopg.connect(settings.database_url) as c:
         vec = embed_query(query)
-        sql = """SELECT i.id FROM issues i
-        WHERE state='OPEN' AND cardinality(assignees)=0 AND embedding IS NOT NULL
-        AND 1-(embedding <=> %s::vector)>=0.45 ORDER BY embedding <=> %s::vector LIMIT 100"""
+        dims = dimensions()
+        sql = f"""SELECT i.id FROM issue_vectors ev JOIN issues i ON i.github_id=ev.github_id
+          AND ev.source_hash=i.content_hash WHERE ev.model_key=%s AND vector_dims(ev.embedding)={dims}
+          AND state='OPEN' AND cardinality(assignees)=0
+          ORDER BY ev.embedding::vector({dims}) <=> %s::vector LIMIT 100"""
 
         def plan():
             rows = c.execute(
-                "EXPLAIN (ANALYZE,FORMAT JSON) " + sql, (vec, vec)
+                "EXPLAIN (ANALYZE,FORMAT JSON) " + sql, (identity(), vec)
             ).fetchone()[0][0]
             print(
-                rows["Execution Time"], "uses HNSW", "idx_issues_embedding" in str(rows)
+                rows["Execution Time"],
+                "uses HNSW",
+                "issue_vectors_qwen_cosine" in str(rows),
             )
-            return set(c.execute(sql, (vec, vec)).fetchall())
+            return set(c.execute(sql, (identity(), vec)).fetchall())
 
         c.execute("SET LOCAL enable_indexscan=off")
         exact = plan()

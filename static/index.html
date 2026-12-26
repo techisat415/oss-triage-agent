@@ -386,6 +386,7 @@
           .join("");
         document.getElementById("profileNote").textContent =
           `Indexed profile & queued ${(data.background_synced_repos || []).length} repos.`;
+        if(data.embedding_error) document.getElementById("profileNote").textContent+=" Profile embeddings unavailable · "+data.embedding_error.replaceAll("_"," ");
       } catch (err) {
         document.getElementById("profileNote").textContent = `Error: ${err.message}`;
       } finally {
@@ -511,6 +512,8 @@
         body.style.whiteSpace="pre-wrap";
         if (!data.recommendations?.length) body.textContent=data.reply;
         else if (data.diagnostics.api_errors.length) body.append("Partial GitHub search. Showing live-checked matches.\n");
+        if(data.recommendations?.length && data.diagnostics.degraded)
+          body.append({bm25_only:"Dense embeddings unavailable. Using BM25 only.",partial_embeddings:"Some new issues have lexical matches only.",lexical_matches:"Only BM25 matches qualified."}[data.diagnostics.degraded]+"\n");
         for (const item of data.recommendations || []) {
           const row=document.createElement("p");
           const link=document.createElement("a");

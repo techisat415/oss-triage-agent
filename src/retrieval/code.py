@@ -13,14 +13,12 @@ from typing import Optional
 from urllib.parse import quote
 
 import httpx
-import numpy as np
 from pydantic import BaseModel
 from tree_sitter import Language, Parser
 
-from src.ingestion.sync_worker import VERSION
 from src.performance import Workers as ThreadPoolExecutor
 from src.performance import measured
-from src.retrieval.hybrid_search import embed_query, fuse, get_embedder, tokens
+from src.retrieval.hybrid_search import fuse, get_embedder, tokens
 
 LANG = dict(
     py="python",
@@ -167,33 +165,11 @@ def bm25(chunks, query):
     ]
 
 
-vectors = {}
-
-
 def semantic(chunks, query):
-    from src.performance import singleflight
-
-    key = (
-        "code_vectors",
-        query,
-        tuple((c.repo, c.sha, c.path, c.start, c.end) for c in chunks),
-    )
-    return singleflight(key, lambda: _semantic(chunks, query))
-
-
-def _semantic(chunks, query):
-    keys = [
-        (c.repo, c.sha, c.path, c.start, c.end, "parser-1", VERSION) for c in chunks
-    ]
-    missing = [i for i, k in enumerate(keys) if k not in vectors]
-    if missing:
-        batch = get_embedder().encode(
-            [chunks[i].path + " " + chunks[i].snippet[:4000] for i in missing]
-        )
-        if len(vectors) > 1024:
-            vectors.clear()
-        vectors.update((keys[i], v) for i, v in zip(missing, batch))
-    return np.array([vectors[k] for k in keys]) @ embed_query(query[:3000])
+    model = get_embedder()
+    docs = [c.path + " " + c.snippet[:4000] for c in chunks]
+    # Per-role content-addressed cache shared with all other document inputs.
+    return model.encode_documents(docs) @ model.encode_query(query[:3000])
 
 
 @measured("code_retrieval")
