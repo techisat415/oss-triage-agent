@@ -709,3 +709,86 @@ img {
 [hidden] {
   display: none !important;
 }
+.metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  margin: 10px 0 18px;
+}
+dt {
+  color: var(--sub);
+}
+dd {
+  text-align: right;
+  margin: 0;
+}
+.segments {
+  display: flex;
+  gap: 3px;
+  margin: 5px 0 18px;
+}
+.segments i {
+  flex: 1;
+  height: 6px;
+  background: var(--line);
+}
+.segments.completed i,
+.segments.moving i:nth-child(4n + 1) {
+  background: var(--active);
+}
+.segments.failed i {
+  background: var(--error);
+}
+.segments.moving i {
+  animation: move 1s infinite alternate;
+}
+.segments.moving i:nth-child(4n + 2) {
+  animation-delay: 0.25s;
+}
+.segments.moving i:nth-child(4n + 3) {
+  animation-delay: 0.5s;
+}
+.segments.moving i:nth-child(4n) {
+  animation-delay: 0.75s;
+}
+@keyframes move {
+  from {
+    background: var(--line);
+  }
+  to {
+    background: var(--active);
+  }
+}
+.loading {
+  padding: 30px 0;
+  color: var(--sub);
+}
+.loading .spin {
+  height: 26px;
+  width: 26px;
+}
+.result:focus-visible {
+  outline-offset: -3px;
+}
+.result,
+.meta,
+.tag,
+#advanced {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#advanced {
+  max-width: 100%;
+  text-align: left;
+}
+#planBody .tag.good {
+  color: var(--active);
+}
+#issue > p {
+  white-space: pre-line;
+}
+@media (prefers-reduced-motion: reduce) {
+  .segments.moving i {
+    animation: none;
+  }
+}

@@ -263,7 +263,7 @@ function renderProfile(data) {
     (!hasSkills &&
       (data.projects?.length ||
         data.contributions?.length ||
-        data.preferences_summary))
+        (!("projects" in data) && data.preferences_summary)))
   )
     return "Partial profile. Some skill or search data is unavailable.";
   return hasSkills
@@ -295,6 +295,87 @@ $("profileForm").onsubmit = async (e) => {
     $("sync").disabled = $("username").disabled = false;
   }
 };
+function metrics(values) {
+  const list = el("dl", "metrics");
+  for (const [name, value] of Object.entries(values))
+    list.append(
+      el("dt", "", name.replaceAll("_", " ")),
+      el("dd", "", String(value ?? "—")),
+    );
+  return list;
+}
+function diagnostics(diag, list) {
+  const trace = diag.performance || {};
+  const box = disclosure(
+    "Developer diagnostics",
+    metrics({
+      "Wall time": (trace.elapsed_ms ?? diag.latency_ms ?? "—") + " ms",
+      "Unique candidates": diag.unique,
+      "Sent for verification": diag.verification?.length,
+      Verified: list.length,
+      "GitHub calls": trace.calls?.github ?? 0,
+      "Embedding calls": trace.calls?.embedding ?? 0,
+    }),
+  );
+  for (const r of diag.retrieval_rounds || []) {
+    box.append(
+      disclosure(
+        "Round " + r.round + " · " + r.retrieved + " retrieved",
+        metrics({
+          ...r.channels,
+          discovered: r.discovered,
+          ranked: r.ranked,
+          sent: r.sent,
+          verified: r.verified,
+        }),
+        el("small", "", "Rejections & duplicates"),
+        metrics(r.rejections),
+      ),
+    );
+  }
+  box.append(
+    el("small", "", "Rejections & duplicates across rounds"),
+    metrics(diag.rejections || {}),
+    disclosure(
+      "Stage timings · ms",
+      el("small", "", "Concurrent stages overlap. Times are not additive."),
+      metrics(trace.stage_ms || {}),
+    ),
+    raw(
+      "Retrieval scores",
+      list.map(({ github_id, channels, dimensions, final_score }) => ({
+        github_id,
+        channels,
+        dimensions,
+        final_score,
+      })),
+    ),
+    raw("Raw JSON", { diagnostics: diag, recommendations: list }),
+  );
+  return box;
+}
+function jobProgress(j) {
+  const running = ["queued", "running"].includes(j.status);
+  const bar = el(
+    "div",
+    "segments " + (running ? "moving" : j.status),
+    ...Array.from({ length: 28 }, () => el("i")),
+  );
+  bar.setAttribute("aria-hidden", "true");
+  $("progress").replaceChildren(
+    bar,
+    metrics({
+      Fetched: j.fetched,
+      Processed: j.processed,
+      "New embeddings": j.embedded,
+      Skipped: j.skipped,
+      Elapsed: (j.elapsed_seconds ?? 0) + " s",
+    }),
+  );
+  $("indicator").hidden = !running;
+  if (running) wait($("indicator"), "Indexing");
+}
+
 let job;
 const validRepo = (r) => /^[\w-]+\/[\w.-]+$/.test(r);
 function updateIndexAction() {
@@ -312,6 +393,7 @@ function updateIndexAction() {
           : "Index repository",
   );
   $("job").hidden = !!job && !current;
+  $("progress").hidden = !current;
 }
 
 $("indexRepo").oninput = updateIndexAction;
@@ -326,7 +408,9 @@ $("index").onclick = async () => {
     return;
   }
   if (b.disabled) return;
-  b.disabled = true;
+  b.disabled = $("indexRepo").disabled = true;
+  $("progress").hidden = false;
+  $("progress").replaceChildren();
   wait(note, "Checking index…");
   b.textContent = "Indexing…";
   try {
@@ -343,6 +427,7 @@ $("index").onclick = async () => {
     sessionStorage.setItem(key, job.job_id);
     const end = Date.now() + 300000;
     while (!["completed", "failed"].includes(job.status)) {
+      jobProgress(job);
       wait(
         note,
         repo + " · " + job.status + " · " + job.processed + " processed",
@@ -353,26 +438,29 @@ $("index").onclick = async () => {
       job = await request("/repos/jobs/" + job.job_id);
     }
     sessionStorage.removeItem(key);
+    jobProgress(job);
     note.textContent =
       repo +
       " · " +
-      job.status +
-      " · " +
-      job.processed +
-      " processed. " +
-      (job.error || "") +
-      (job.has_more ? " More pages available." : "");
+      (job.status === "failed"
+        ? "Indexing failed. " + (job.error || "")
+        : job.has_more
+          ? "Batch complete. More pages available."
+          : "Repository scan complete.");
   } catch (err) {
     if (err.message.includes("expired")) sessionStorage.removeItem(key);
     note.textContent = err.message;
   } finally {
-    b.disabled = false;
+    b.disabled = $("indexRepo").disabled = false;
+    $("indicator").hidden = !sessionStorage.getItem(key);
+    if (!$("indicator").hidden) $("indicator").textContent = "Check indexing";
     updateIndexAction();
     if (repo === $("indexRepo").value.trim()) note.hidden = false;
   }
 };
 $("advanced").onclick = () => toggle("target", "advanced", $("target").hidden);
 $("repo").oninput = () => {
+  $("repo").setCustomValidity("");
   const repo = $("repo").value.trim();
   $("size").disabled = !!repo;
   $("override").hidden = !repo;
@@ -421,6 +509,22 @@ function verified(item) {
     ok ? "Live verified" : "Unverified",
   );
 }
+function excerpt(text) {
+  const clean = (text || "")
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^\s*#{1,6}\s+/gm, "")
+    .replace(/\*\*|\x60/g, "")
+    .trim();
+  if (!clean) return "See the original issue on GitHub for details.";
+  const paragraphs = clean.split(/\n\s*\n/);
+  const summary = paragraphs.slice(0, 2).join("\n\n");
+  return summary.length <= 420
+    ? summary
+    : summary.slice(0, 420).replace(/\s+\S*$/, "") + "…";
+}
+
 function card(item) {
   const b = button("", () => selectIssue(item, b, true), "result");
   b.setAttribute("aria-pressed", "false");
@@ -432,7 +536,9 @@ function card(item) {
       "span",
       "row between wrap meta",
       item.repo_full_name + " #" + item.issue_number,
-      item.stars != null ? "☆ " + item.stars.toLocaleString() : "",
+      item.stars != null
+        ? el("span", "", "☆ " + item.stars.toLocaleString())
+        : "",
     ),
     el("strong", "", item.title),
     el("span", "row wrap meta", info.join(" · "), verified(item)),
@@ -466,7 +572,10 @@ function selectIssue(item, b, fromUser = false) {
     ...(item.verification?.blockers || []),
     ...(item.verification?.uncertainty || []),
   ];
-  const meta = [...(item.technologies || []), ...item.labels];
+  const termsInTitle = terms.filter((t) =>
+    item.title.toLowerCase().includes(t.toLowerCase()),
+  );
+  const meta = [...(item.technologies || []), ...termsInTitle, ...item.labels];
   if (item.estimated_difficulty !== "unknown")
     meta.unshift(item.estimated_difficulty);
   $("issue").replaceChildren(
@@ -480,12 +589,7 @@ function selectIssue(item, b, fromUser = false) {
     verified(item),
     tags([...new Set(meta)]),
     el("div", "eyebrow", "ISSUE SUMMARY"),
-    el(
-      "p",
-      "",
-      item.summary?.replace(/<!--[\s\S]*?-->/g, "").trim() ||
-        "No description provided.",
-    ),
+    el("p", "", excerpt(item.summary)),
     el("div", "eyebrow", "WHY IT MATCHES"),
     el("p", "", why),
   );
@@ -516,7 +620,9 @@ $("search").onsubmit = async (e) => {
     results = $("results"),
     count = Number($("count").value);
   if (repo && !validRepo(repo)) {
-    status.textContent = "Enter a target in owner/repository format.";
+    toggle("target", "advanced", true);
+    $("repo").setCustomValidity("Enter a target in owner/repository format.");
+    $("repo").reportValidity();
     return;
   }
   document.body.classList.add("exploring");
@@ -526,6 +632,7 @@ $("search").onsubmit = async (e) => {
   $("results").parentNode.scrollTop = 0;
   active = new AbortController();
   $("find").disabled = true;
+  window.scrollTo(0, 0);
   $("cancel").hidden = false;
 
   $("debug").replaceChildren();
@@ -563,6 +670,12 @@ $("search").onsubmit = async (e) => {
     status.textContent = list.length
       ? list.length + " verified " + (list.length === 1 ? "issue" : "issues")
       : "No verified matches";
+    if (
+      diag.plan?.difficulty &&
+      diag.plan.difficulty !== "any" &&
+      $("difficulty").value === "any"
+    )
+      status.append(el("div", "small", "From query · " + diag.plan.difficulty));
     if (!list.length) {
       const incomplete =
         repo &&
@@ -580,7 +693,15 @@ $("search").onsubmit = async (e) => {
                 "Indexing is incomplete. Continue indexing or retry when the job finishes.",
               )
             : "",
-          button("Retry search", () => $("search").requestSubmit(), "quiet"),
+          incomplete
+            ? button("View indexing", () => openDialog("indexDialog"), "quiet")
+            : diag.retryable
+              ? button(
+                  "Retry search",
+                  () => $("search").requestSubmit(),
+                  "quiet",
+                )
+              : button("Edit search", () => $("query").focus(), "quiet"),
         ),
       );
     } else {
@@ -603,19 +724,7 @@ $("search").onsubmit = async (e) => {
           ),
         );
     }
-    $("debug").append(
-      raw("Developer diagnostics", {
-        ...diag,
-        ranking: list.map(
-          ({ github_id, channels, dimensions, final_score }) => ({
-            github_id,
-            channels,
-            dimensions,
-            final_score,
-          }),
-        ),
-      }),
-    );
+    $("debug").append(diagnostics(diag, list));
   } catch (err) {
     results.replaceChildren(
       button("Retry search", () => $("search").requestSubmit()),
@@ -672,27 +781,62 @@ function present(item, data, action) {
     "[" + issue + "](" + item.issue_url + ")",
     availability + " · " + ready,
   ];
+  action.hidden = true;
   panel.replaceChildren(
-    link(issue, item.issue_url),
-    el("h2", "", item.title),
+    el("h2", "", "Patch plan"),
     el(
       "div",
       "row wrap",
       el("span", verified ? "good" : "muted", availability),
-      el("span", "tag tech", ready),
+      el("span", status === "grounded" ? "tag good" : "tag warning", ready),
     ),
   );
+  const source = (e) =>
+    "https://github.com/" +
+    item.repo_full_name +
+    "/blob/" +
+    encodeURIComponent(e.sha) +
+    "/" +
+    e.path.split("/").map(encodeURIComponent).join("/") +
+    "#L" +
+    e.start +
+    "-L" +
+    e.end;
   function section(label, items, numbered = false) {
     const rows = items?.filter(Boolean);
     if (!rows?.length) return;
     const list = el(numbered ? "ol" : "ul");
     md.push("## " + label);
     rows.forEach((line, i) => {
-      list.append(el("li", "", line));
+      const node = el("li", "", line);
+      const target = label === "Target files" ? plan.target_files[i] : null;
+      const claim = target || (numbered ? plan.implementation_steps[i] : null);
+      for (const id of claim?.evidence || []) {
+        const e = data.evidence?.find((e) => e.id === id);
+        if (!e) continue;
+        if (target?.file_path === e.path) {
+          const [before, ...after] = line.split(e.path);
+          node.replaceChildren(
+            before,
+            link(e.path, source(e)),
+            after.join(e.path),
+          );
+        }
+        node.append(" ", link("[" + id + "]", source(e)));
+      }
+      list.append(node);
       md.push((numbered ? i + 1 + ". " : "- ") + line);
     });
     panel.append(el("h3", "", label), list);
   }
+  if (!data.reason && status === "insufficient_evidence")
+    panel.append(
+      el(
+        "p",
+        "warning",
+        "The retrieved source did not establish a safe change.",
+      ),
+    );
   if (data.reason) {
     panel.append(el("p", "box", data.reason));
     md.push(data.reason);
@@ -703,7 +847,10 @@ function present(item, data, action) {
     ...(verification.uncertainty || []),
   ]);
   if (plan.issue_summary) {
-    panel.append(el("p", "", plan.issue_summary));
+    panel.append(
+      el("h3", "", "Issue understanding"),
+      el("p", "", plan.issue_summary),
+    );
     md.push(plan.issue_summary);
   }
   if (["grounded", "partially_grounded"].includes(status)) {
@@ -731,7 +878,7 @@ function present(item, data, action) {
       plan.implementation_steps?.map((s) => s.text),
       true,
     );
-    section("Regression tests", plan.regression_tests);
+    section("Testing strategy", plan.regression_tests);
     section("Edge cases", plan.edge_cases);
     section("Risks", plan.risks);
   }
@@ -784,17 +931,7 @@ function present(item, data, action) {
         .filter((t) => t.evidence.includes(e.id))
         .map((t) => t.file_path),
     ];
-    const pinned =
-      "https://github.com/" +
-      item.repo_full_name +
-      "/blob/" +
-      encodeURIComponent(e.sha) +
-      "/" +
-      e.path.split("/").map(encodeURIComponent).join("/") +
-      "#L" +
-      e.start +
-      "-L" +
-      e.end;
+    const pinned = source(e);
     refs.append(
       link(title, pinned),
       el("p", "small", e.sha.slice(0, 10) + " · " + usedBy.join(", ")),
@@ -836,6 +973,7 @@ async function openPlan(item, b, retry = false) {
     );
     plans.set(item, work);
   }
+  b.hidden = true;
   const loading = el("div", "loading");
   loading.setAttribute("role", "status");
   wait(loading, "Preparing patch plan…");
@@ -848,6 +986,7 @@ async function openPlan(item, b, retry = false) {
     if (showing === item) present(item, data, b);
   } catch (err) {
     plans.delete(item);
+    b.hidden = false;
     b.textContent = "Retry patch plan";
     if (showing === item)
       panel.replaceChildren(
