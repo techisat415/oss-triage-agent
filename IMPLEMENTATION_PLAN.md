@@ -30,3 +30,5 @@ The original chat loop trusts model tool ordering, searches only stored issues a
 7. Eleven tests passed including false paths, IDs, symbols, snippets, revisions, ranges and repeated invalid drafts. Commands are derived separately and always unverified.
 
 Integration checks. The original V1 schema accepted the migration twice and retained the fixture issue and hash. Added an independent profile retrieval channel and kept the BM25 and dense weights equal by default.
+
+Live experiment. Gemini initially returned service errors, then generated invalid references. Constraining IDs in the response schema and deriving edit targets from cited spans yielded a validated live plan with twelve evidence spans. No repository code was executed.
