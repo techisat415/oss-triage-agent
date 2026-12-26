@@ -47,6 +47,7 @@ def hybrid_search(
     max_age_days=None,
     limit=50,
     *,
+    difficulty="any",
     dense_limit=100,
     lexical_limit=100,
     weights=None,
@@ -92,6 +93,13 @@ def hybrid_search(
         min=threshold,
     )
     filters = ["i.state='OPEN'", "cardinality(i.assignees)=0"]
+    if difficulty != "any":
+        from src.retrieval.reranker import DIFFICULTIES
+
+        args["difficulty_tags"] = list(DIFFICULTIES[difficulty])
+        filters.append(
+            "EXISTS (SELECT 1 FROM unnest(i.labels) tag WHERE trim(replace(lower(tag),'-',' '))=ANY(%(difficulty_tags)s))"
+        )
     for key, value, expr in [
         ("lo", lo, "r.stars>=%(lo)s"),
         ("hi", hi, "r.stars<=%(hi)s"),
@@ -111,7 +119,7 @@ def hybrid_search(
         " FROM issues i JOIN repositories r ON r.full_name=i.repo_full_name WHERE "
         + " AND ".join(filters)
     )
-    vector_source = source.replace(" WHERE ", join + " WHERE ")
+    vector_source = source.replace(" WHERE ", join + " WHERE ", 1)
     # Exact filtered scan prevents ANN post-filter starvation.
     dense = f"""WITH eligible AS MATERIALIZED (SELECT i.id,{embedding} AS embedding {vector_source}
       AND {embedding} IS NOT NULL)
@@ -123,7 +131,7 @@ def hybrid_search(
       WHERE terms ?| %(terms)s::text[] AND terms ? t),
       scores AS (SELECT id,sum(ln(1+(n-df+0.5)/(df+0.5))*tf*2.2/(tf+1.2*(0.25+0.75*doc_len/av))) score
       FROM hits CROSS JOIN stats GROUP BY id)
-      SELECT i.id,s.score {source.replace(" WHERE ", " JOIN scores s ON s.id=i.id WHERE ")}
+      SELECT i.id,s.score {source.replace(" WHERE ", " JOIN scores s ON s.id=i.id WHERE ", 1)}
       ORDER BY s.score DESC,i.id LIMIT %(ll)s"""
     if baseline:
         lexical = f"""SELECT i.id,ts_rank_cd(i.search_tsv,plainto_tsquery('english',%(q)s)) score {source}

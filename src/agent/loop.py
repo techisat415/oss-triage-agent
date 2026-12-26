@@ -20,6 +20,10 @@ from src.retrieval.reranker import difficulty_from_labels, rerank_candidates
 
 
 def eligible(c, p):
+    return rejection(c, p) is None
+
+
+def rejection(c, p):
     text = " ".join(
         [
             c["title"],
@@ -32,34 +36,37 @@ def eligible(c, p):
     words = set(tokens(text))
 
     def matches(t):
-        return t.lower() in words if " " not in t else t.lower() in text
-
-    if not all(map(matches, p.required)) or any(map(matches, p.excluded)):
-        return False
-    if p.language and (c["primary_language"] or "").lower() != p.language.lower():
-        return False
-    if p.repo and p.repo.lower() != c["repo_full_name"].lower():
-        return False
-    if not fits(c["stars"], p.repo_size):
-        return False
-    if p.difficulty != "any" and difficulty_from_labels(c["labels"]) != p.difficulty:
-        return False
-    if (
-        set(c["channels"]) == {"skill"}
-        and p.domains
-        and not any(map(matches, p.domains))
-    ):
-        return False
-    if not p.domains and p.preferred and not p.required:
-        return (
-            any(map(matches, p.preferred))
-            or c["channels"].get("dense", {}).get("score", 0) >= 0.6
+        return t.lower() in words or bool(
+            re.search(r"(?<![\w+#])" + re.escape(t.lower()) + r"(?![\w+#])", text)
         )
-    return (
-        not p.domains
-        or any(map(matches, p.domains))
-        or c["channels"].get("dense", {}).get("score", 0) >= 0.65
-    )
+
+    if (
+        not all(map(matches, p.required))
+        or any(map(matches, p.excluded))
+        or (p.repo and p.repo.lower() != c["repo_full_name"].lower())
+    ):
+        return "explicit_constraint"
+    if p.language and (c["primary_language"] or "").lower() != p.language.lower():
+        return "technology"
+    if not fits(c["stars"], p.repo_size):
+        return "repository_size"
+    if p.difficulty != "any" and difficulty_from_labels(c["labels"]) != p.difficulty:
+        return "difficulty"
+    dense = c["channels"].get("dense", {}).get("score", 0)
+    if p.domains and not any(map(matches, p.domains)):
+        return (
+            "technology"
+            if set(c["channels"]) == {"skill"}
+            else ("low_relevance" if dense < 0.65 else None)
+        )
+    if (
+        not (p.domains or p.required or p.language or p.repo)
+        and p.preferred
+        and not any(map(matches, p.preferred))
+        and dense < 0.6
+    ):
+        return "low_relevance"
+    return None
 
 
 @report
@@ -91,8 +98,18 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
     output = []
     enrich = []
 
-    def reject(reason):
-        diag["rejections"][reason] = diag["rejections"].get(reason, 0) + 1
+    diag["retrieval_rounds"] = []
+    rejected = set()
+
+    def reject(reason, key):
+        if key in round_rejected:
+            return
+        round_rejected.add(key)
+        if key in rejected:
+            reason = "duplicate"
+        rejected.add(key)
+        for counts in (current["rejections"], diag["rejections"]):
+            counts[reason] = counts.get(reason, 0) + 1
 
     def search(query):
         stats = {}
@@ -106,6 +123,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
             req.max_age_days,
             limit=100,
             diagnostics=stats,
+            difficulty=p.difficulty,
             adaptive=req.adaptive_weights,
             vector_version=identity(),
         )
@@ -114,17 +132,24 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
 
     for round_no in range(2):
         diag["rounds"] = round_no
-        query = (
-            " ".join(
-                p.required + p.domains + skills[:4] + (p.related if round_no else [])
-            )
-            or "bug help wanted"
+        current = dict(round=round_no + 1, rejections={}, sent=0, verified=0)
+        round_rejected = set()
+        diag["retrieval_rounds"].append(current)
+        before_size = api.size_rejected.copy()
+        before_diff = api.difficulty_rejected.copy()
+        base = p.required + p.domains or (
+            [p.language] if p.language else [] if p.repo else skills[:4]
         )
+        query = " ".join(base + (p.related if round_no else [])) or "bug help wanted"
         with ThreadPoolExecutor(2) as pool:
             future = pool.submit(discover, api, p, round_no)
             rows = search(query)
             cached.update(c["github_id"] for c in rows if c["github_id"] not in live)
             nodes = future.result()
+        for key in api.size_rejected - before_size:
+            reject("repository_size", key)
+        for key in api.difficulty_rejected - before_diff:
+            reject("difficulty", key)
         new = [n for n in nodes if n["id"] not in live]
         if new:
             fresh.update(n["id"] for n in new if n["id"] not in api.cached_ids)
@@ -144,25 +169,24 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
             ]
             if delta and index_nodes(None, delta, diagnostics=diag):
                 rows = search(query)
+        current.update(
+            discovered=len(new),
+            retrieved=len(rows),
+            channels=diag["channels"][-1]["counts"],
+        )
         candidates = []
         for c in rows:
-            if c["github_id"] in seen:
+            key = c["github_id"]
+            if key in seen:
+                reject("duplicate", key)
                 continue
-            if not eligible(c, p):
-                if (
-                    p.difficulty != "any"
-                    and difficulty_from_labels(c["labels"]) != p.difficulty
-                ):
-                    reject("difficulty")
-                elif (
-                    p.repo and p.repo.lower() != c["repo_full_name"].lower()
-                ) or not fits(c["stars"], p.repo_size):
-                    reject("repository")
-                else:
-                    reject("constraints or low relevance")
+            reason = rejection(c, p)
+            if reason:
+                reject(reason, key)
                 continue
             candidates.append(c)
         ranked = rerank_candidates(candidates, 40, 40, difficulty=p.difficulty)
+        current["ranked"] = len(ranked)
         limit = req.top_k if p.repo else req.max_per_repo
 
         def check(c):
@@ -187,10 +211,11 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                         sum(x["repo_full_name"] == c["repo_full_name"] for x in output)
                         >= limit
                     ):
-                        reject("diversity")
+                        reject("diversity", c["github_id"])
                     else:
                         batch.append(c)
                 checked += len(batch)
+                current["sent"] += len(batch)
                 for c, (v, n) in zip(batch, pool.map(check, batch)):
                     key = c["github_id"]
                     seen.add(key)
@@ -209,17 +234,13 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                     ):
                         enrich.append(n)
                     if v.status != "verified_actionable" or key != v.issue_id:
-                        reject(
-                            v.status
-                            if key == v.issue_id
-                            else "identity or verification failure"
-                        )
+                        reject("live_verification", key)
                         continue
                     if (
                         sum(x["repo_full_name"] == c["repo_full_name"] for x in output)
                         >= limit
                     ):
-                        reject("diversity")
+                        reject("diversity", c["github_id"])
                         continue
                     r = n["repository"]
                     c.update(
@@ -230,7 +251,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                         labels=[x["name"] for x in n["labels"]["nodes"]],
                     )
                     if not eligible(c, p):
-                        reject("changed constraints")
+                        reject("explicit_constraint", key)
                         continue
                     with connection() as conn:
                         count("sql")
@@ -282,6 +303,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                         matched_terms=matches(p.domains + p.required),
                         estimated_difficulty=difficulty_from_labels(c["labels"]),
                         issue_url=n["url"],
+                        summary=(n["body"] or "")[:1200],
                         verification=v.model_dump(mode="json"),
                         provenance=[
                             name
@@ -294,6 +316,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                         ],
                     )
                     output.append(result)
+                    current["verified"] += 1
         if len(output) >= req.top_k:
             break
     if background and enrich:
@@ -334,18 +357,21 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
         )
     ):
         empty = "GitHub checks were incomplete. Retry shortly or check API limits."
-    elif seen:
-        empty = "No candidate passed live availability and filter checks. Try another topic or repository."
-    elif diag["rejections"].get("difficulty"):
-        empty = "No matching difficulty labels. Try any difficulty or another topic."
-    elif api.size_rejected or diag["rejections"].get("repository"):
-        empty = (
-            "Repository filters excluded matches. Try a different size or repository."
-        )
+    elif seen and diag["rejections"].get("live_verification") == len(seen):
+        empty = "Relevant candidates were found, but none passed live verification. Try another topic."
+    elif diag["rejections"].get("low_relevance") or diag["rejections"].get(
+        "technology"
+    ):
+        empty = "No sufficiently relevant issues were retrieved. Try fewer keywords."
+    elif diag["rejections"].get("difficulty") or api.size_rejected:
+        empty = "No matches for the selected size and difficulty. Try broader filters."
     elif p.repo:
-        empty = "No matching issues in this repository. Check owner/name or continue indexing."
+        empty = "No verified matches in the target repository. Check its name or remove the target."
+    elif not live and not cached:
+        empty = "No candidates retrieved. Try a different topic."
     else:
-        empty = "No candidates matched. Try fewer keywords or broader filters."
+        empty = "No verified matches returned. Review your filters."
+    diag["retryable"] = bool(api.errors or empty.startswith("GitHub"))
     reply = notice + (
         "\n".join(
             f"{x['repo_full_name']}#{x['issue_number']} {x['title']}" for x in output

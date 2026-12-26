@@ -64,6 +64,7 @@ class Recommendation(BaseModel):
     dimensions: dict[str, float]
     technologies: list[str] = []
     matched_skills: list[str] = []
+    summary: str = ""
     matched_terms: list[str] = []
     estimated_difficulty: str
     channels: dict

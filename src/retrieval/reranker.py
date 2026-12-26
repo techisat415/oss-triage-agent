@@ -14,19 +14,24 @@ DEFAULT = dict(
 )
 
 
-def difficulty_from_labels(labels):
-    tags = {x.lower().replace("-", " ").strip() for x in labels}
-    if tags & {
+DIFFICULTIES = {
+    "beginner": (
         "good first issue",
         "beginner",
         "easy",
         "beginner friendly",
         "difficulty: easy",
-    }:
-        return "beginner"
-    if tags & {"hard", "advanced", "complex", "difficulty: hard"}:
-        return "advanced"
-    return "unknown"
+    ),
+    "advanced": ("hard", "advanced", "complex", "difficulty: hard"),
+}
+
+
+def difficulty_from_labels(labels):
+    tags = {x.lower().replace("-", " ").strip() for x in labels}
+    return next(
+        (level for level, names in DIFFICULTIES.items() if tags.intersection(names)),
+        "unknown",
+    )
 
 
 @measured("reranking")

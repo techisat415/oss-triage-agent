@@ -14,6 +14,7 @@ from src.ingestion.sync_worker import FIELDS, REPO
 from src.performance import Workers as ThreadPoolExecutor
 from src.performance import count, measured, stage
 from src.retrieval.hybrid_search import SIZE_BOUNDS
+from src.retrieval.reranker import difficulty_from_labels
 
 SEARCH = (
     """query($q:String!,$after:String){
@@ -42,6 +43,7 @@ class Github:
         self.deadline = time.monotonic() + seconds
         self.errors = []
         self.size_rejected = set()
+        self.difficulty_rejected = set()
         self.hits = 0
         self.cached_ids = set()
 
@@ -132,10 +134,11 @@ class SearchPlan(BaseModel):
 
 def terms(text):
     return [
-        x
+        x.rstrip(".")
         for x in re.findall(r"[\w][\w.+#-]*", text.lower())
-        if x
-        not in "a an the any help me find recommend issues issue beginner advanced challenging profile matching actionable suggest top 3 5 for in on my with good first some i want to fix looking repos repository bugs bug and or".split()
+        if x.rstrip(".")
+        and x.rstrip(".")
+        not in "involving related please contributions a an the any help me find recommend issues issue beginner advanced challenging profile matching actionable suggest top 3 5 for in on my with good first some i want to fix looking repos repository bugs bug and or".split()
     ]
 
 
@@ -150,6 +153,8 @@ def plan_search(intent, skills=(), **kwargs):
         p.difficulty = "beginner"
     elif re.search("advanced|challenging", intent, re.I):
         p.difficulty = "advanced"
+    explicit = p.required + p.domains + ([p.language] if p.language else [])
+    context = explicit or list(skills)
     p.related = [
         v
         for k, v in {
@@ -159,10 +164,12 @@ def plan_search(intent, skills=(), **kwargs):
             "backend": "performance",
             "react": "hooks",
         }.items()
-        if k in (intent + " " + " ".join(skills)).lower()
+        if k in terms(" ".join(context))
     ]
     if len(p.domains) >= 7:
+        original = p.domains.copy()
         refine(p)
+        p.domains = original
     base = "is:issue is:open is:public archived:false no:assignee"
     if p.repo:
         base += " repo:" + p.repo
@@ -174,20 +181,9 @@ def plan_search(intent, skills=(), **kwargs):
         else ("label:bug" if p.difficulty == "advanced" else 'label:"help wanted"')
     )
     fresh = f"updated:>{date.today() - timedelta(days=180)}"
-    keys = list(
-        dict.fromkeys(
-            terms(" ".join(p.required))
-            + p.domains
-            + terms(" ".join(skills))
-            + p.related
-        )
-    )
+    keys = list(dict.fromkeys(terms(" ".join(context))))
     focus = " ".join(keys[:2])
-    variants = (
-        [focus + " " + fresh, (keys or [""])[0] + " " + label, *keys[:6], *p.related]
-        if keys
-        else [label + " " + fresh, "label:bug " + fresh]
-    )
+    anchor = " ".join(keys[:1])
     if p.difficulty != "any":
         labels = (
             [
@@ -196,11 +192,25 @@ def plan_search(intent, skills=(), **kwargs):
                 "easy",
                 "good-first-issue",
                 "beginner friendly",
+                "difficulty: easy",
             ]
             if p.difficulty == "beginner"
-            else ["advanced", "hard", "complex"]
+            else ["advanced", "hard", "complex", "difficulty: hard"]
         )
-        variants = [f'{(keys or [""])[0]} label:"{tag}"' for tag in labels] + variants
+        variants = [f'{focus} label:"{tag}"' for tag in labels]
+    elif explicit:
+        variants = [
+            f"{focus} {fresh}",
+            f"{focus} {label}",
+            focus,
+            *[focus + " " + term for term in p.related],
+        ]
+    else:
+        variants = (
+            [focus + " " + fresh, anchor + " " + label, *keys[:6]]
+            if keys
+            else [label + " " + fresh, "label:bug " + fresh]
+        )
     p.queries = list(
         dict.fromkeys(
             f"{base} {v}".strip()
@@ -235,20 +245,28 @@ def discover(api: Github, p: SearchPlan, round_no: int):
                     return []
                 args["after"] = result["pageInfo"]["endCursor"]
                 result = api.request("graphql", args, SEARCH, 60)["search"]
+            accepted = []
             with lock:
-                api.size_rejected.update(
-                    n["id"]
-                    for n in result["nodes"]
-                    if n and not fits(n["repository"]["stargazerCount"], p.repo_size)
-                )
-            return [
-                n
-                for n in result["nodes"]
-                if n
-                and not n["repository"]["isArchived"]
-                and not n["repository"]["isPrivate"]
-                and fits(n["repository"]["stargazerCount"], p.repo_size)
-            ]
+                for n in result["nodes"]:
+                    if (
+                        not n
+                        or n["repository"]["isArchived"]
+                        or n["repository"]["isPrivate"]
+                    ):
+                        continue
+                    if not fits(n["repository"]["stargazerCount"], p.repo_size):
+                        api.size_rejected.add(n["id"])
+                    elif (
+                        p.difficulty != "any"
+                        and difficulty_from_labels(
+                            x["name"] for x in n["labels"]["nodes"]
+                        )
+                        != p.difficulty
+                    ):
+                        api.difficulty_rejected.add(n["id"])
+                    else:
+                        accepted.append(n)
+            return accepted
         except Exception as e:
             api.errors.append(type(e).__name__)
             return []
@@ -270,7 +288,7 @@ def repository_queries(api, p):
         return []
     from src.ingestion.discovery import REPO_SEARCH_QUERY
 
-    key = terms(" ".join(p.preferred)) or p.domains
+    key = p.required or p.domains or terms(" ".join(p.preferred))
     if not key and not p.language:
         return []
     lo, hi = SIZE_BOUNDS[p.repo_size]
@@ -281,11 +299,10 @@ def repository_queries(api, p):
         rows = api.request(
             "graphql", dict(searchQuery=q, first=2), REPO_SEARCH_QUERY, 90
         )["search"]["nodes"]
+        if not p.queries:
+            return []
         return [
-            "is:issue is:open no:assignee is:public repo:"
-            + r["nameWithOwner"]
-            + " "
-            + " ".join(p.domains[:1])
+            p.queries[0] + " repo:" + r["nameWithOwner"]
             for r in rows
             if r and not r["isArchived"]
         ]
