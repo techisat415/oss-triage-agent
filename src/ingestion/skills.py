@@ -10,6 +10,7 @@ from src.config import settings
 from src.database import connection
 from src.embeddings import Unavailable, digest, dimensions, identity
 from src.ingestion.live import terms
+from src.ingestion.manifests import project_skills
 from src.performance import count, measured
 from src.retrieval.hybrid_search import get_embedder, tokens
 from src.vector_store import save_profile
@@ -22,24 +23,19 @@ def clusters(user, previous=(), encode=True):
             continue
         topics = [t["topic"]["name"] for t in r["repositoryTopics"]["nodes"]]
         lang = (r["primaryLanguage"] or {}).get("name")
-        deps = []
-        try:
-            pkg = json.loads((r.get("manifest") or {}).get("text") or "{}")
-            deps = list(pkg["dependencies"])[:12]
-        except (ValueError, KeyError, TypeError):
-            pass
-        tech = ([lang] if lang else []) + topics + deps
+        tech, domains = project_skills(r, topics)
         if not tech:
             continue
         out.append(
             dict(
                 id=r["nameWithOwner"],
-                domain=" ".join(topics[:2]) or lang or deps[0],
+                domain=" ".join(domains or topics[:2]) or lang or tech[0],
+                domains=domains,
                 technologies=tech,
                 evidence=r.get("description") or r["nameWithOwner"],
                 recent=r.get("pushedAt"),
                 kind="project",
-                confidence=0.65 if topics or deps else 0.25,
+                confidence=0.65 if topics or len(tech) > 1 else 0.25,
             )
         )
     for pr in (user.get("pullRequests") or {}).get("nodes", []):
@@ -91,8 +87,31 @@ def encode_clusters(out, previous=(), background=False):
 def select(items, query):
     q = set(terms(query))
 
+    vec = None
+    if q and any(
+        c.get("model") == identity() and len(c.get("vector", [])) == dimensions()
+        for c in items
+    ):
+        try:
+            vec = get_embedder().encode_query(query)
+        except Exception:
+            pass
+
     def score(c):
-        return len(q.intersection(tokens(c["text"])))
+        lexical = len(q.intersection(tokens(c["text"])))
+        if (
+            vec is not None
+            and c.get("model") == identity()
+            and len(c.get("vector", [])) == dimensions()
+        ):
+            v = np.asarray(c["vector"])
+            return lexical + max(
+                0,
+                float(
+                    np.dot(v, vec) / max(np.linalg.norm(v) * np.linalg.norm(vec), 1e-9)
+                ),
+            )
+        return lexical
 
     ranked = sorted(
         items,
@@ -238,7 +257,7 @@ def personalization(selected):
     tech = list(
         dict.fromkeys(
             c["technologies"][i]
-            for i in range(4)
+            for i in range(max(len(c["technologies"]) for c in selected))
             for c in selected
             if len(c["technologies"]) > i
         )

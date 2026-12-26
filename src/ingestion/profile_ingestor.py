@@ -3,6 +3,9 @@ from __future__ import annotations
 from collections import Counter
 
 import httpx
+from src.ingestion.live import Github
+from src.ingestion.manifests import NAMES, FRAMEWORKS
+from src.performance import Workers
 import redis
 
 from src.config import settings
@@ -24,7 +27,8 @@ query FetchDeveloperGitHubProfile($login: String!) {
         nameWithOwner
         description
         isPrivate pushedAt
-        manifest: object(expression:"HEAD:package.json") { ... on Blob { text } }
+        ROOT_MANIFESTS
+        root: object(expression:"HEAD:") { ... on Tree { entries { name type } } }
         primaryLanguage { name }
         repositoryTopics(first: 5) { nodes { topic { name } } }
       }
@@ -58,22 +62,86 @@ query FetchDeveloperGitHubProfile($login: String!) {
 """
 
 
+USER_PROFILE_QUERY = USER_PROFILE_QUERY.replace(
+    "ROOT_MANIFESTS",
+    " ".join(
+        f'm{i}: object(expression:"HEAD:{name}") {{ ... on Blob {{ text }} }}'
+        for i, name in enumerate(NAMES)
+    ),
+)
+
+
+def collect_manifests(user, api):
+    pending = []
+    for repo in user["repositories"]["nodes"]:
+        if repo.get("isPrivate"):
+            continue
+        repo["manifests"] = {
+            name: repo[f"m{i}"]["text"]
+            for i, name in enumerate(NAMES)
+            if (repo.get(f"m{i}") or {}).get("text")
+        }
+        folders = [
+            e["name"]
+            for e in (repo.get("root") or {}).get("entries", [])
+            if e["type"] == "tree"
+            and e["name"].lower()
+            in {
+                "api",
+                "backend",
+                "frontend",
+                "server",
+                "client",
+                "web",
+                "app",
+                "mobile",
+                "src",
+                "packages",
+                "services",
+            }
+        ]
+        if folders:
+            pending.append((repo, folders[:3]))
+
+    def nested(item):
+        repo, folders = item
+        owner, name = repo["nameWithOwner"].split("/")
+        files = [(folder, file) for folder in folders for file in NAMES]
+        fields = " ".join(
+            f'm{i}:object(expression:"HEAD:{folder}/{file}") {{ ... on Blob {{ text }} }}'
+            for i, (folder, file) in enumerate(files)
+        )
+        query = (
+            "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){"
+            + fields
+            + "}}"
+        )
+        try:
+            result = api.request(
+                "graphql", dict(owner=owner, name=name), query, ttl=300
+            )["repository"]
+            for i, (folder, file) in enumerate(files):
+                body = (result.get(f"m{i}") or {}).get("text")
+                if body:
+                    repo["manifests"][folder + "/" + file] = body
+        except (httpx.HTTPError, TimeoutError, ValueError, KeyError, AttributeError):
+            api.errors.append("nested manifest unavailable")
+
+    with Workers(3) as pool:
+        list(pool.map(nested, pending[:6]))
+
+
 def ingest_github_profile(github_username: str) -> dict:
-    headers = {"Authorization": f"Bearer {settings.github_token}"}
-    resp = httpx.post(
-        "https://api.github.com/graphql",
-        headers=headers,
-        json={"query": USER_PROFILE_QUERY, "variables": {"login": github_username}},
-        timeout=25.0,
-    )
-    resp.raise_for_status()
-    payload = resp.json()
-    user_data = (payload.get("data") or {}).get("user")
+    api = Github(9, 35)
+    user_data = api.request(
+        "graphql", {"login": github_username}, USER_PROFILE_QUERY, ttl=60
+    ).get("user")
     if not user_data:
         raise ValueError(f"GitHub user '{github_username}' not found.")
 
+    collect_manifests(user_data, api)
     lang_counter: Counter[str] = Counter()
-    topics: set[str] = set()
+
     repo_descriptions: list[str] = []
     candidate_repos: dict[str, tuple[str, str]] = {}
 
@@ -84,8 +152,7 @@ def ingest_github_profile(github_username: str) -> dict:
         lang = (repo.get("primaryLanguage") or {}).get("name")
         if lang:
             lang_counter[lang] += 2
-        for t in (repo.get("repositoryTopics") or {}).get("nodes", []):
-            topics.add(t["topic"]["name"])
+
         if repo.get("description"):
             repo_descriptions.append(f"{repo['nameWithOwner']}: {repo['description']}")
 
@@ -106,13 +173,23 @@ def ingest_github_profile(github_username: str) -> dict:
     for r in (user_data.get("starredRepositories") or {}).get("nodes", []):
         if r.get("isPrivate"):
             continue
-        lang = (r.get("primaryLanguage") or {}).get("name")
-        if lang:
-            lang_counter[lang] += 1
+
         if r.get("stargazerCount", 0) >= 500:
             candidate_repos[r["nameWithOwner"]] = (r["owner"]["login"], r["name"])
 
-    top_skills = [lang for lang, _ in lang_counter.most_common(6)] + sorted(topics)[:6]
+    from src.ingestion.skills import clusters, persist_profile
+
+    projects = clusters(user_data, encode=False)
+    languages = [lang for lang, _ in lang_counter.most_common()]
+    tech = Counter(x for c in projects for x in c["technologies"] if x not in languages)
+    domains = Counter(x for c in projects for x in c.get("domains", []))
+    groups = {
+        "languages": languages,
+        "frameworks": [x for x in tech if x in FRAMEWORKS],
+        "technologies": [x for x, _ in tech.most_common() if x not in FRAMEWORKS],
+        "domains": list(dict(domains.most_common())),
+    }
+    top_skills = list(dict.fromkeys(x for group in groups.values() for x in group))
     summary_parts = []
     if user_data.get("bio"):
         summary_parts.append(f"Bio: {user_data['bio']}")
@@ -124,10 +201,9 @@ def ingest_github_profile(github_username: str) -> dict:
     preferences_summary = (
         " | ".join(summary_parts) or f"Active in {', '.join(top_skills)}"
     )
-    from src.ingestion.skills import clusters, persist_profile
-
     prefs_obj = {
-        "clusters": clusters(user_data, encode=False),
+        "clusters": projects,
+        "groups": groups,
         "interests": [
             r["nameWithOwner"]
             for r in (user_data.get("starredRepositories") or {}).get("nodes", [])
@@ -141,6 +217,9 @@ def ingest_github_profile(github_username: str) -> dict:
     error = persist_profile(github_username, top_skills, prefs_obj)
     return {
         "embedding_error": error,
+        "skill_groups": groups,
+        "interests": prefs_obj["interests"],
+        "warnings": api.errors,
         "username": github_username,
         "inferred_skills": top_skills,
         "preferences_summary": preferences_summary,
