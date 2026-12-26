@@ -13,3 +13,7 @@
 - Index workers run in the API process. Redis stores status for 24 hours and a renewable 10-minute repository lease. A process restart can interrupt work. After lease expiry a status read reports failure and a retry can resume from the last saved cursor. There is no durable task broker. Redis outages can interrupt progress recording. At most 32 queued and active jobs are accepted per process.
 - Request progress, HTTP caches, 30-second profile snapshots and query embeddings are process-local. Multiple web workers may need sticky routing for live request stages. Stopping a browser wait does not terminate in-flight server work. The UI bounds chat and planning waits at three minutes.
 - GitHub and model latency still dominate some requests. The initial sync traverses older issues first and may require many batches for large repositories. Unchanged metadata may be refetched in the one-minute overlap used to avoid missing concurrent edits.
+
+- Qwen uses one model per serving process. Separate backfill processes and multiple Uvicorn workers consume additional memory. Docker on macOS uses CPU inference. Local embeddings still require Gemini for generation.
+- Historical untagged vectors are excluded. Until backfill, older issues may have only lexical matches and old profiles may have only skill text. Backfill is a separate operation from the additive schema migration.
+- Quota cooldowns are process-local. Gemini embedding quality and latency have not been compared during the quota outage. See [embedding evaluation](EMBEDDINGS.md) for replay scope and results.

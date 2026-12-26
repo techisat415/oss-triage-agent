@@ -4,7 +4,7 @@ Search public GitHub issues, verify availability, then select one issue for a so
 
 ## Upgrade an existing V2 instance
 
-Keep the current DATABASE_URL and REDIS_URL. Run `python -m pip install -r requirements.txt` in the active environment, restart Uvicorn and refresh the dashboard. This performance update requires no database migration on a working V2 installation. Redis is required for repository jobs. See [measured latency and query plans](PERFORMANCE.md).
+Native deployments now default to **Qwen/Qwen3-Embedding-0.6B** for embeddings. Gemini still provides generation. Existing V2 installations require the additive [embedding migration](db/embeddings.sql) before startup. Keep the existing DATABASE_URL and REDIS_URL. Read the [provider setup, migration, backfill, Docker and evaluation guide](EMBEDDINGS.md) before switching. Redis is required for repository jobs.
 
 ## Run locally
 
@@ -13,20 +13,23 @@ Use Python 3.11, libpq, Docker Compose, a GitHub token with public read access a
 ```sh
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt -r requirements-local.txt
+export EMBEDDING_PROVIDER=local
+EMBEDDING_OFFLINE=false python -m src.embeddings
 docker compose up -d db redis
 export DATABASE_URL=postgresql://triage:triage_dev_password@localhost:5432/oss_triage
 export REDIS_URL=redis://localhost:6379/0
 docker compose exec db pg_isready -U triage -d oss_triage
 ```
 
-New Compose volumes load [db/init.sql](db/init.sql) automatically. For a pre-existing Compose database, wait for readiness and apply the additive migration once before starting the app.
+New Compose volumes load [db/init.sql](db/init.sql) automatically. For a pre-existing Compose database, apply db/v2.sql only if upgrading from V1, followed by db/embeddings.sql.
 
 ```sh
 docker compose exec -T db psql -X -1 -v ON_ERROR_STOP=1 -U triage -d oss_triage < db/v2.sql
+docker compose exec -T db psql -X -1 -v ON_ERROR_STOP=1 -U triage -d oss_triage < db/embeddings.sql
 ```
 
-For an external pgvector database run `psql "$DATABASE_URL" -X -1 -v ON_ERROR_STOP=1 -f db/v2.sql` against the existing schema. Schedule the term-count backfill during low traffic. It updates rows and builds an index. Keep existing volumes. The first sync refreshes legacy embeddings as issues are encountered.
+For an existing V2 external pgvector database use `psql "$DATABASE_URL" -X -1 -v ON_ERROR_STOP=1 -f db/embeddings.sql`. Schedule the term-count backfill during low traffic. It updates rows and builds an index. Keep existing volumes. An optional `python -m src.ingestion.reembed --provider local` backfills existing sources. New live matches can be embedded during discovery.
 
 ```sh
 python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
@@ -40,6 +43,10 @@ Open [the dashboard](http://127.0.0.1:8000/) or [API documentation](http://127.0
 flowchart TD
   P[GitHub profile and preferences] --> S[Project and merged PR vectors]
   S --> Q[Typed query planner]
+  X[Local Qwen or Gemini provider] --> S
+  X --> I
+  X --> E
+  X --> H
   U[POST /chat] --> Q
   Q --> L[GitHub issue and active repository search]
   Q --> C[Interactive pool and parallel BM25 and cosine]
@@ -98,7 +105,7 @@ The dashboard polls every 1.5 seconds and pauses after five minutes or a network
 
 [Issue retrieval](src/retrieval/hybrid_search.py) keeps PostgreSQL full-text search available with baseline=True. A GIN-indexed JSONB histogram stores case-folded technical terms with triple title frequency. The trigger tokenizes only changed documents in linear input time plus index maintenance. PostgreSQL avoids a separate index service and keeps updates transactional. BM25 uses k1=1.2 and b=0.75 with document frequency, count and average length across all indexed issues. Each query scans N lengths and checks Q terms against matching documents, then ranks matching rows. No corpus retokenization occurs.
 
-Filtered cosine search scans eligible 768-dimensional vectors exactly to avoid losing results to HNSW post-filtering. The cosine HNSW index remains available. RRF adds weight / (60 + rank) for each present channel. Dense and BM25 default to weight 1, with a separate 0.35 profile channel when available. Channel limits, weights, smoothing and thresholds are function arguments. Opt-in adaptive weighting boosts technical identifiers or semantic queries. The seven reranking dimensions are heuristic scores.
+Filtered cosine search scans eligible model-matched vectors (1,024 local or 768 Gemini) exactly to avoid losing results to HNSW post-filtering. The cosine HNSW index remains available. RRF adds weight / (60 + rank) for each present channel. Dense and BM25 default to weight 1, with a separate 0.35 profile channel when available. Channel limits, weights, smoothing and thresholds are function arguments. Opt-in adaptive weighting boosts technical identifiers or semantic queries. The seven reranking dimensions are heuristic scores.
 
 [Code retrieval](src/retrieval/code.py) uses immutable Git trees and blobs. It parses up to 13 selected files, ranks up to 64 spans and supplies up to 12 evidence spans within 24,000 source characters. Tests and configuration have reserved slots. Tree, blob, parsed-span and embedding caches are process-local. A GitHub request budget limits retries and expansion. Search permits 42 calls and planning permits 28. Generation can retry once with validation feedback.
 
@@ -131,7 +138,7 @@ Set `DATABASE_URL` to the application database URL before running. The CLI invok
 existing replay evaluator and writes its per-query Dense, lexical/BM25-style, and RRF scores,
 ranks, and hit@5/hit@10 outcomes to `retrieval_per_query.parquet`; paired tests and
 isotonic-calibrated retrieval risk/coverage are computed from those rows. This evaluator
-uses the configured Gemini embedding service. Tabular issue data is split chronologically
+uses the configured embedding provider. Tabular issue data is split chronologically
 at configurable quantiles (`DS_TRAIN_FRACTION`, `DS_VALIDATION_FRACTION`), and repository
 history smoothing and artifact paths are configurable with `DS_*` variables in
 `ds_modeling/config.py`. Generated summaries, cohort slices, Parquet data, and plots are
