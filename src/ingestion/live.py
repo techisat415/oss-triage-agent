@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from src.config import settings
+from src.ingestion.manifests import FRAMEWORKS, TECH
 from src.ingestion.sync_worker import FIELDS, REPO
 from src.performance import Workers as ThreadPoolExecutor
 from src.performance import count, measured, stage
@@ -123,6 +124,8 @@ class SearchPlan(BaseModel):
     required: list[str] = []
     preferred: list[str] = []
     domains: list[str] = []
+    technologies: list[str] = []
+    concepts: list[str] = []
     related: list[str] = []
     excluded: list[str] = []
     repo_size: Literal["small", "medium", "large", "any"] = "any"
@@ -142,11 +145,69 @@ def terms(text):
     ]
 
 
+TECHNOLOGIES = {x.lower() for x in FRAMEWORKS + TECH} | set(
+    "python java javascript typescript ruby php kotlin c c# c++ go golang rust swift dart scala reactjs asyncio node.js linux".split()
+)
+PHRASES = (
+    "machine learning",
+    "distributed systems",
+    "operating systems",
+    "state management",
+    "race conditions",
+    "worker pools",
+    "deep learning",
+    "garbage collection",
+)
+EXPANSIONS = {
+    "concurrency": "concurrent",
+    "async": "asynchronous",
+    "hooks": "useeffect",
+    "database": "sql",
+    "transactions": "transaction",
+    "machine learning": "training",
+    "distributed systems": "replication",
+    "operating systems": "kernel",
+}
+
+
+def concepts(intent):
+    text = " ".join(terms(intent))
+    for phrase in PHRASES:
+        text = text.replace(phrase, phrase.replace(" ", "_"))
+    return list(
+        dict.fromkeys(
+            t.replace("_", " ") if t.replace("_", " ") in PHRASES else t
+            for t in text.split()
+            if t
+            not in {
+                "friendly",
+                "about",
+                "using",
+                "work",
+                "development",
+                "handling",
+                "problems",
+                "problem",
+                "tasks",
+                "task",
+                "like",
+                "that",
+                "are",
+                "myself",
+                "please",
+            }
+        )
+    )
+
+
 def plan_search(intent, skills=(), **kwargs):
     p = SearchPlan(intent=intent, preferred=list(skills), **kwargs)
     if p.repo:
         p.repo_size = "any"
-    p.domains = terms(intent)[:8]
+    intent = re.sub(r"\bbeginner[- ]friendly\b", "beginner", intent, flags=re.I)
+    p.domains = concepts(intent)
+    p.technologies = [t for t in p.domains if t in TECHNOLOGIES]
+    p.concepts = [t for t in p.domains if t not in TECHNOLOGIES]
     if p.difficulty != "any":
         pass
     elif "beginner" in intent.lower() or "good first" in intent.lower():
@@ -155,21 +216,7 @@ def plan_search(intent, skills=(), **kwargs):
         p.difficulty = "advanced"
     explicit = p.required + p.domains + ([p.language] if p.language else [])
     context = explicit or list(skills)
-    p.related = [
-        v
-        for k, v in {
-            "async": "concurrency",
-            "redis": "pooling",
-            "fastapi": "dependency",
-            "backend": "performance",
-            "react": "hooks",
-        }.items()
-        if k in terms(" ".join(context))
-    ]
-    if len(p.domains) >= 7:
-        original = p.domains.copy()
-        refine(p)
-        p.domains = original
+    p.related = [EXPANSIONS[t] for t in p.domains if t in EXPANSIONS]
     base = "is:issue is:open is:public archived:false no:assignee"
     if p.repo:
         base += " repo:" + p.repo
@@ -182,7 +229,7 @@ def plan_search(intent, skills=(), **kwargs):
     )
     fresh = f"updated:>{date.today() - timedelta(days=180)}"
     keys = list(dict.fromkeys(terms(" ".join(context))))
-    focus = " ".join(keys[:2])
+    focus = " ".join(keys[:6] if explicit else keys[:2])
     anchor = " ".join(keys[:1])
     if p.difficulty != "any":
         labels = (
@@ -203,7 +250,13 @@ def plan_search(intent, skills=(), **kwargs):
             f"{focus} {fresh}",
             f"{focus} {label}",
             focus,
-            *[focus + " " + term for term in p.related],
+            *[
+                " ".join(
+                    EXPANSIONS[t] if t == concept else t for t in p.required + p.domains
+                )
+                for concept in p.concepts
+                if concept in EXPANSIONS
+            ],
         ]
     else:
         variants = (
@@ -309,31 +362,3 @@ def repository_queries(api, p):
     except Exception as e:
         api.errors.append(type(e).__name__)
         return []
-
-
-class Expansion(BaseModel):
-    domains: list[str] = Field(max_length=4)
-    related: list[str] = Field(max_length=4)
-
-
-def refine(p):
-    from google.genai import types
-
-    from src.agent.llm import generate_with_fallback, get_gemini_client
-
-    try:
-        response = generate_with_fallback(
-            get_gemini_client(),
-            p.intent,
-            types.GenerateContentConfig(
-                system_instruction="Extract related technical terms and domains for GitHub search. Supply individual keywords only.",
-                response_mime_type="application/json",
-                response_schema=Expansion,
-                max_output_tokens=300,
-            ),
-        )
-        x = Expansion.model_validate_json(response.text)
-        p.domains = terms(" ".join(x.domains))[:4] or p.domains
-        p.related += terms(" ".join(x.related))[:4]
-    except Exception:
-        pass

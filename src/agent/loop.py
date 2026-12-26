@@ -73,13 +73,13 @@ def rejection(c, p):
 def recommend(req: ChatRequest, background=None) -> ChatResponse:
     start = monotonic()
     skills, vec = profile(req.username, req.message)
-    skills = req.interests + req.learning or skills
+    preferences = req.interests + req.learning or skills
     repo = re.search(r"\brepo:([\w.-]+/[\w.-]+)", req.message)
     lang = re.search(r"\blanguage:([\w+#.-]+)", req.message)
     intent = re.sub(r"(?:repo|language):\S+", "", req.message).strip() or "issues"
     p = plan_search(
         intent,
-        skills,
+        preferences,
         repo_size=req.repo_size,
         repo=req.repo_full_name or (repo and repo[1]),
         language=req.language or (lang and lang[1]),
@@ -138,7 +138,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
         before_size = api.size_rejected.copy()
         before_diff = api.difficulty_rejected.copy()
         base = p.required + p.domains or (
-            [p.language] if p.language else [] if p.repo else skills[:4]
+            [p.language] if p.language else [] if p.repo else preferences[:4]
         )
         query = " ".join(base + (p.related if round_no else [])) or "bug help wanted"
         with ThreadPoolExecutor(2) as pool:
