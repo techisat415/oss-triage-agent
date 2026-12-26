@@ -307,9 +307,9 @@
         <div class="section-label">Target Repo (Optional)</div>
         <input id="targetRepo" type="text" placeholder="e.g. prometheus/prometheus" style="width: 100%;" />
         <div style="display:flex; gap:6px; margin-top:8px;">
-          <button style="flex:1;" onclick="syncSpecificRepo()">Index Repo</button>
+          <button id="indexBtn" style="flex:1;" onclick="syncSpecificRepo()">Index Repo</button>
         </div>
-        <div id="repoSyncNote" class="muted-note"></div>
+        <div id="repoSyncNote" role="status" class="muted-note"></div>
       </div>
     </aside>
 
@@ -322,7 +322,7 @@
             <button class="preset-btn" onclick="setPreset('Backend concurrency or performance bug')">Backend / Concurrency</button>
             <button class="preset-btn" onclick="setPreset('Find beginner bugs')">Beginner</button>
           </div>
-          <button id="runBtn" class="primary" onclick="runTriage()">Run Triage</button>
+          <button id="cancelBtn" hidden onclick="chatController?.abort()">Stop waiting</button><button id="runBtn" class="primary" onclick="runTriage()">Run Triage</button>
         </div>
       </div>
 
@@ -374,13 +374,11 @@
       document.getElementById("profileNote").textContent = "Fetching GitHub repos & PR history...";
 
       try {
-        const res = await fetch("/profile/github", {
+        const data = await request("/profile/github", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ github_username: username, auto_sync_repos: true }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Failed to onboard");
+        },90000);
 
         const skillsEl = document.getElementById("skillsList");
         skillsEl.innerHTML = (data.inferred_skills || [])
@@ -396,24 +394,80 @@
       }
     }
 
-    async function syncSpecificRepo() {
-      const raw = document.getElementById("targetRepo").value.trim();
-      const note = document.getElementById("repoSyncNote");
-      if (!raw.includes("/")) {
-        note.textContent = "Use owner/repo format.";
-        return;
+    let chatController;
+    async function request(url, options={}, timeout=12000) {
+      const controller=new AbortController();
+      const stop=()=>controller.abort();
+      options.signal?.addEventListener("abort",stop);
+      const timer=setTimeout(stop,timeout);
+      try {
+        const response=await fetch(url,{...options,signal:controller.signal});
+        const data=await response.json();
+        if(!response.ok) throw new Error(typeof data.detail==="string"?data.detail:"Request failed ("+response.status+")");
+        return data;
+      } catch(err) {
+        if(controller.signal.aborted) throw new Error(options.signal?.aborted?"Stopped waiting.":"Request timed out.");
+        throw err;
+      } finally {
+        clearTimeout(timer);
+        options.signal?.removeEventListener("abort",stop);
       }
-      const [owner, name] = raw.split("/");
-      note.textContent = `Queueing ${raw}...`;
-      const res = await fetch("/repos/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ owner, name, max_pages: 2 }),
-      });
-      if (res.ok) {
-        note.textContent = `Syncing ${raw} in background...`;
-      } else {
-        note.textContent = "Sync failed.";
+    }
+    async function tracked(url,payload,display,signal) {
+      const id=Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+      const start=Date.now();
+      let active=true;
+      async function poll(){
+        try {
+          const data=await request("/progress/"+id,{},3000);
+          if(active && data.active?.length)
+            display.textContent="Working · "+[...new Set(data.active)].join(" / ").replaceAll("_"," ")+" · "+Math.floor((Date.now()-start)/1000)+"s";
+        } catch {}
+        if(active) setTimeout(poll,1200);
+      }
+      const timer=setTimeout(poll,500);
+      try {
+        return await request(url,{method:"POST",signal,headers:{"Content-Type":"application/json","X-Request-ID":id},body:JSON.stringify(payload)},180000);
+      } finally {active=false; clearTimeout(timer);}
+    }
+
+    let lastJob;
+    async function syncSpecificRepo() {
+      const raw=document.getElementById("targetRepo").value.trim();
+      const note=document.getElementById("repoSyncNote");
+      const btn=document.getElementById("indexBtn");
+      if(btn.disabled)return;
+      if(!/^[\w-]+\/[\w.-]+$/.test(raw)){note.textContent="Use owner/repo format.";return;}
+      const [owner,name]=raw.split("/");
+      btn.disabled=true;
+      note.textContent="Checking index job…";
+      const post={method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({owner,name,max_pages:2})};
+      try {
+        const retry=lastJob?.repo===raw && lastJob.status==="failed";
+        const pending=sessionStorage.getItem("index:"+raw);
+        let job=pending ? await request("/repos/jobs/"+pending) :
+          await request(retry?"/repos/jobs/"+lastJob.job_id+"/retry":"/repos/sync",post);
+        sessionStorage.setItem("index:"+raw,job.job_id);
+        const until=Date.now()+300000;
+        for(;;){
+          lastJob=job;
+          note.textContent=(job.status===job.stage?job.status:job.status+" · "+job.stage)+" · "+(job.elapsed_seconds||0)+"s · "+job.fetched+" fetched, "+job.processed+" processed, "+job.skipped+" skipped, "+job.embedded+" embedded";
+          if(["completed","failed"].includes(job.status)){
+            sessionStorage.removeItem("index:"+raw);
+            if(job.error) note.textContent+=" · "+job.error;
+            if(job.has_more) note.textContent+=" · More pages available. Continue indexing to resume.";
+            break;
+          }
+          if(Date.now()>until) throw new Error("Polling paused. Check status to resume.");
+          await new Promise(resolve=>setTimeout(resolve,1500));
+          job=await request("/repos/jobs/"+job.job_id);
+        }
+      } catch(err) {
+        if(err.message.includes("expired"))sessionStorage.removeItem("index:"+raw);
+        note.textContent="Indexing status unavailable · "+err.message;
+      } finally {
+        btn.disabled=false;
+        btn.textContent=sessionStorage.getItem("index:"+raw)?"Check status":lastJob?.status==="failed"?"Retry":"Index Repo";
       }
     }
 
@@ -433,32 +487,16 @@
       statusBar.textContent = "Agent searching hybrid index & checking GitHub availability...";
 
       try {
-        const res = await fetch("/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, message, reset_history: true, repo_size: selectedSize, repo_full_name: targetRepo || null }),
-        });
-        const responseText = await res.text();
-        let data;
-        try {
-          data = responseText ? JSON.parse(responseText) : {};
-        } catch {
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status}: ${responseText || res.statusText}`);
-          }
-          throw new Error(`Invalid JSON response (HTTP ${res.status}).`);
-        }
-        if (!res.ok) {
-          const detail = data.detail || data.error || responseText || res.statusText;
-          throw new Error(`HTTP ${res.status}: ${detail}`);
-        }
+        chatController=new AbortController();
+        document.getElementById("cancelBtn").hidden=false;
+        const data=await tracked("/chat",{username,message,reset_history:true,repo_size:selectedSize,repo_full_name:targetRepo||null},statusBar,chatController.signal);
         const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
         statusBar.textContent = `Completed in ${elapsed}s`;
 
-        const tools = data.tool_calls_executed || [];
+        const tools = Object.entries(data.diagnostics?.performance?.stage_ms || {}).map(([stage,ms])=>stage.replaceAll("_"," ")+" · "+ms+" ms");
         const traceBox = document.getElementById("traceBox");
         traceBox.style.display = "block";
-        document.getElementById("traceSummary").textContent = `Agent Tool Trace (${tools.length} calls)`;
+        document.getElementById("traceSummary").textContent = `Stage timings (${tools.length} stages)`;
         document.getElementById("traceList").innerHTML = tools
           .map((t, i) => `<div class="trace-item">${i + 1}. ${escapeHtml(t)}</div>`)
           .join("");
@@ -489,13 +527,11 @@
             button.disabled=true;
             details.textContent="Rechecking issue and retrieving pinned code…";
             try {
-              const result=await fetch("/patch-plan",{method:"POST",headers:{"Content-Type":"application/json"},
-                body:JSON.stringify({repo_full_name:item.repo_full_name,issue_number:item.issue_number})});
-              const plan=await result.json();
+              const plan=await tracked("/patch-plan",{repo_full_name:item.repo_full_name,issue_number:item.issue_number},details);
               details.textContent=JSON.stringify(plan,null,2);
               lastExtractedJson=plan.status==="grounded" ? details.textContent : "";
               document.getElementById("copyJsonBtn").style.display=lastExtractedJson?"inline-block":"none";
-            } catch { details.textContent="Plan request failed."; }
+            } catch(err) { details.textContent="Plan request failed · "+err.message; }
             finally { button.disabled=false; }
           };
           row.append(link,"\n"+item.provenance.join(" + ")+" · Verified actionable · "+item.stars+" stars\n",button,details);
@@ -504,6 +540,7 @@
       } catch (err) {
         statusBar.textContent = `Request error: ${err.message}`;
       } finally {
+        document.getElementById("cancelBtn").hidden=true;
         runBtn.disabled = false;
         runBtn.textContent = "Run Triage";
       }
