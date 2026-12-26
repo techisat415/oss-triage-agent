@@ -48,6 +48,7 @@ def hybrid_search(
     limit=50,
     *,
     difficulty="any",
+    exclude_issue_ids=(),
     dense_limit=100,
     lexical_limit=100,
     weights=None,
@@ -110,6 +111,9 @@ def hybrid_search(
         if value is not None:
             args[key] = value
             filters.append(expr)
+    if exclude_issue_ids:
+        args["skip_ids"]=list(exclude_issue_ids)
+        filters.append("NOT i.github_id=ANY(%(skip_ids)s)")
     if exclude_repos:
         args["skip"] = [x.lower() for x in exclude_repos]
         filters.append("NOT lower(i.repo_full_name)=ANY(%(skip)s)")

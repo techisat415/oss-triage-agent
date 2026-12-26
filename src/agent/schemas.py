@@ -49,6 +49,7 @@ class ChatRequest(BaseModel):
     top_k: int = Field(5, ge=1, le=5)
     max_per_repo: int = Field(1, ge=1, le=5)
     exclude_repos: list[str] = []
+    exclude_issue_ids: list[str] = Field(default_factory=list, max_length=500)
     max_age_days: Optional[int] = Field(None, gt=0, le=3650)
     reset_history: bool = False
 

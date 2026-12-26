@@ -269,6 +269,7 @@ Assess whether the cited implementation actually shows the requested gap. If sup
 the desired difference is unclear, ask a focused clarification, leave targets and steps empty and do not invent work.
 Otherwise contrast observed vs expected behavior. For each edit cite the exact target ID FIRST, leave new_path empty.
 Explain the precise branch, API or data change, why it fixes the issue and how to reproduce and assert the result.
+Each regression_tests entry must describe a setup, an action and the expected observable outcome.
 Each step must cite its target and mention the affected behavior and source identifiers. No generic dependency
 updates or compatibility reviews. Cross-check each step against cited code. Use only supplied IDs, existing_tests
 only from test_ids. Use empty arrays when no questions remain. Never give commands, file paths or line numbers

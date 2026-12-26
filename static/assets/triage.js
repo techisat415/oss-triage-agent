@@ -627,6 +627,66 @@ function selectIssue(item, b, fromUser = false) {
     $("back").focus({ preventScroll: true });
   }
 }
+function showCount(data, found) {
+  const { top_k } = lastSearch;
+  const status = $("status");
+  status.textContent =
+    found +
+    " of " +
+    top_k +
+    " requested " +
+    (top_k === 1 ? "issue" : "issues") +
+    " found" +
+    (displayed.size > found ? " · " + displayed.size + " shown" : "");
+  if (found < top_k)
+    status.append(
+      el(
+        "p",
+        "small",
+        data.diagnostics.shortfall ||
+          "No more verified matches in this search.",
+      ),
+    );
+  if (displayed.size < 500)
+    status.append(button("Find more", findMore, "quiet"));
+}
+let lastSearch;
+const displayed = new Set();
+async function findMore() {
+  if (active) return;
+  active = new AbortController();
+  $("find").disabled = true;
+  $("cancel").hidden = false;
+  wait($("status"), "Finding more issues…");
+  try {
+    const data = await request(
+      "/chat",
+      { ...lastSearch, exclude_issue_ids: [...displayed] },
+      active.signal,
+    );
+    let added = 0;
+    for (const item of data.recommendations) {
+      if (displayed.has(item.github_id)) continue;
+      displayed.add(item.github_id);
+      $("results").append(card(item));
+      added++;
+    }
+    showCount(data, added);
+    $("debug").replaceChildren(
+      diagnostics(data.diagnostics, data.recommendations),
+    );
+  } catch (err) {
+    $("status").replaceChildren(
+      el("p", "error", err.message),
+      button("Retry find more", findMore),
+    );
+  } finally {
+    active = null;
+    $("find").disabled = false;
+    $("cancel").hidden = true;
+  }
+}
+
 let active;
 $("cancel").onclick = () => active?.abort();
 $("query").onkeydown = (e) => {
@@ -674,25 +734,23 @@ $("search").onsubmit = async (e) => {
     ),
   );
   try {
-    const data = await request(
-      "/chat",
-      {
-        username: profile?.username || "default_dev",
-        message: $("query").value.trim() || "Recommend issues",
-        repo_full_name: repo || null,
-        repo_size: repo ? "any" : $("size").value,
-        difficulty: $("difficulty").value,
-        top_k: count,
-      },
-      active.signal,
-    );
+    lastSearch = {
+      username: profile?.username || "default_dev",
+      message: $("query").value.trim() || "Recommend issues",
+      repo_full_name: repo || null,
+      repo_size: repo ? "any" : $("size").value,
+      difficulty: $("difficulty").value,
+      top_k: count,
+    };
+    const data = await request("/chat", lastSearch, active.signal);
     const list = data.recommendations,
       diag = data.diagnostics;
     results.replaceChildren(...list.map(card));
+    displayed.clear();
+    for (const item of list) displayed.add(item.github_id);
     if (list.length) selectIssue(list[0], results.firstElementChild);
-    status.textContent = list.length
-      ? list.length + " verified " + (list.length === 1 ? "issue" : "issues")
-      : "No verified matches";
+    if (list.length) showCount(data, list.length);
+    else status.textContent = "0 of " + count + " requested issues found";
     if (
       diag.plan?.difficulty &&
       diag.plan.difficulty !== "any" &&
@@ -780,6 +838,74 @@ function copy(label, text) {
   });
   return b;
 }
+// Markdown subset built exclusively from text nodes and allowlisted elements.
+// Raw HTML, images and executable link schemes never enter an HTML parser.
+function markdown(value, reference) {
+  const root = el("div", "prose");
+  function inline(parent, line) {
+    const tokens =
+      /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\[(E\d+)\]|\b(E\d+)\b/g;
+    let start = 0;
+    for (const m of line.matchAll(tokens)) {
+      parent.append(line.slice(start, m.index));
+      if (m[1]) parent.append(el("code", "", m[1]));
+      else if (m[2] || m[3]) {
+        const emphasis = el(m[2] ? "strong" : "em");
+        inline(emphasis, m[2] || m[3]);
+        parent.append(emphasis);
+      } else if (m[4]) {
+        const a = el("a", "", m[4]);
+        a.href = m[5];
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        parent.append(a);
+      } else parent.append(reference?.(m[6] || m[7]) || m[0]);
+      start = m.index + m[0].length;
+    }
+    parent.append(line.slice(start));
+  }
+  let fence = null,
+    block;
+  for (const line of String(value).split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) {
+      if (fence) root.append(el("pre", "", el("code", "", fence.join("\n"))));
+      fence = fence ? null : [];
+      block = null;
+      continue;
+    }
+    if (fence) {
+      fence.push(line);
+      continue;
+    }
+    if (!line.trim()) {
+      block = null;
+      continue;
+    }
+    const prefix = line.match(/^\s*(#{1,6}|[-*+]|\d+\.|>)\s+/)?.[0] || "";
+    const kind = !prefix
+      ? "p"
+      : prefix.includes("#")
+        ? "h5"
+        : prefix.includes(">")
+          ? "blockquote"
+          : /\d/.test(prefix)
+            ? "ol"
+            : "ul";
+    if (block?.localName !== kind || kind === "h5") {
+      block = el(kind);
+      root.append(block);
+    }
+    let node = block;
+    if (kind === "ol" || kind === "ul") {
+      node = el("li");
+      block.append(node);
+    } else if (block.childNodes.length) node.append(" ");
+    inline(node, line.slice(prefix.length));
+  }
+  if (fence) root.append(el("pre", "", el("code", "", fence.join("\n"))));
+  return root;
+}
+
 function present(item, data, action) {
   const plan = data.patch_plan || {},
     status = data.status,
@@ -825,32 +951,30 @@ function present(item, data, action) {
     e.start +
     "-L" +
     e.end;
+  const evidence = new Map((data.evidence || []).map((e) => [e.id, e]));
+  const reference = (id) =>
+    evidence.has(id) ? link("[" + id + "]", source(evidence.get(id))) : null;
+  function cite(node, claim) {
+    for (const id of new Set(claim?.evidence || [])) {
+      const ref = reference(id);
+      if (ref) node.append(" ", ref);
+    }
+  }
   function section(label, items, numbered = false) {
     const rows = items?.filter(Boolean);
     if (!rows?.length) return;
-    const list = el(numbered ? "ol" : "ul");
+    const list = el(numbered ? "ol" : "ul", numbered ? "steps" : "");
     md.push("## " + label);
-    rows.forEach((line, i) => {
-      const node = el("li", "", line);
-      const target = label === "Target files" ? plan.target_files[i] : null;
-      const claim = target || (numbered ? plan.implementation_steps[i] : null);
-      for (const id of claim?.evidence || []) {
-        const e = data.evidence?.find((e) => e.id === id);
-        if (!e) continue;
-        if (target?.file_path === e.path) {
-          const [before, ...after] = line.split(e.path);
-          node.replaceChildren(
-            before,
-            link(e.path, source(e)),
-            after.join(e.path),
-          );
-        }
-        node.append(" ", link("[" + id + "]", source(e)));
-      }
+    rows.forEach((row, i) => {
+      const text = row.text || row;
+      const node = el("li", "", markdown(text, reference));
+      cite(node, row);
       list.append(node);
-      md.push((numbered ? i + 1 + ". " : "- ") + line);
+      md.push((numbered ? i + 1 + ". " : "- ") + text);
     });
-    panel.append(el("h3", "", label), list);
+    if (["Edge cases", "Risks", "Limitations"].includes(label))
+      panel.append(disclosure(label + " · " + rows.length, list));
+    else panel.append(el("h3", "", label), list);
   }
   if (!data.reason && status === "insufficient_evidence")
     panel.append(
@@ -861,7 +985,7 @@ function present(item, data, action) {
       ),
     );
   if (data.reason) {
-    panel.append(el("p", "box", data.reason));
+    panel.append(el("div", "box", markdown(data.reason, reference)));
     md.push(data.reason);
   }
   section("Open questions", plan.unresolved_questions);
@@ -872,35 +996,64 @@ function present(item, data, action) {
   if (plan.issue_summary) {
     panel.append(
       el("h3", "", "Issue understanding"),
-      el("p", "", plan.issue_summary),
+      markdown(plan.issue_summary, reference),
     );
     md.push(plan.issue_summary);
   }
   if (["grounded", "partially_grounded"].includes(status)) {
-    section("Technical analysis", [
-      plan.observed?.text,
-      plan.expected && "Expected — " + plan.expected,
-      plan.hypothesis?.text && "Hypothesis — " + plan.hypothesis.text,
-    ]);
-    section(
-      "Target files",
-      plan.target_files?.map(
-        (t) =>
-          t.action +
-          " " +
-          t.file_path +
-          (t.symbol ? " · " + t.symbol : "") +
-          " — " +
-          t.expected_change +
-          " " +
-          t.reason,
-      ),
-    );
-    section(
-      "Implementation steps",
-      plan.implementation_steps?.map((s) => s.text),
-      true,
-    );
+    panel.append(el("h3", "", "Technical analysis"));
+    for (const [label, claim] of [
+      ["Current Behaviour", plan.observed],
+      ["Expected Behaviour", { text: plan.expected }],
+      ["Proposed Approach", plan.hypothesis],
+    ]) {
+      if (!claim?.text) continue;
+      const title = el("h4", "", label);
+      cite(title, claim);
+      panel.append(
+        el("section", "analysis", title, markdown(claim.text, reference)),
+      );
+      md.push("### " + label, claim.text);
+    }
+    if (plan.target_files?.length) {
+      panel.append(el("h3", "", "Target files"));
+      md.push("## Target files");
+      const files = el("ul", "targets");
+      for (const t of plan.target_files) {
+        const e = t.evidence
+          .map((id) => evidence.get(id))
+          .find((e) => e?.path === t.file_path);
+        const path = el(
+          "code",
+          "",
+          e ? link(t.file_path, source(e)) : t.file_path,
+        );
+        const title = el("div", "row wrap", el("span", "tag", t.action), path);
+        if (t.symbol) title.append(el("code", "", t.symbol));
+        cite(title, t);
+        files.append(
+          el(
+            "li",
+            "",
+            title,
+            markdown(t.expected_change + " " + t.reason, reference),
+          ),
+        );
+        md.push(
+          "- " +
+            t.action +
+            " " +
+            t.file_path +
+            (t.symbol ? " · " + t.symbol : "") +
+            " — " +
+            t.expected_change +
+            " " +
+            t.reason,
+        );
+      }
+      panel.append(files);
+    }
+    section("Implementation steps", plan.implementation_steps, true);
     section("Testing strategy", plan.regression_tests);
     section("Edge cases", plan.edge_cases);
     section("Risks", plan.risks);
@@ -914,7 +1067,7 @@ function present(item, data, action) {
         el(
           "div",
           "box",
-          el("p", "small", where),
+          el("p", "small", where, " ", reference(c.evidence) || ""),
           el(
             "div",
             "row between wrap",
@@ -1005,17 +1158,16 @@ function present(item, data, action) {
   } else if (status !== "grounded")
     panel.append(button("Retry analysis", () => openPlan(item, action, true)));
   panel.append(
-    el(
-      "div",
-      "row wrap",
-      copy("Copy as Markdown", md.join("\n\n")),
-      copy("Copy JSON", JSON.stringify(data, null, 2)),
-    ),
+    el("div", "row wrap", copy("Copy as Markdown", md.join("\n\n"))),
   );
   if (data.evidence?.length) panel.append(refs);
   panel.append(
-    raw("Performance & diagnostics", data.performance || {}),
-    raw("Raw JSON", data),
+    disclosure(
+      "Plan diagnostics",
+      copy("Copy JSON", JSON.stringify(data, null, 2)),
+      raw("Performance", data.performance || {}),
+      raw("Raw JSON", data),
+    ),
   );
 }
 let showing;

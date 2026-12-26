@@ -101,6 +101,7 @@ class Retrieval(Database):
         for term in n["body"].split() + ["HTTP_429"]:
             self.assertIn("bm25", search(term, repo_size="any")[0]["channels"])
         self.assertTrue(search("asyncio"))
+        self.assertFalse(search("asyncio", exclude_issue_ids=[n["id"]]))
         self.assertFalse(search("asyncio", repo_size="medium"))
         self.assertTrue(
             search("asyncio", repo_size="large", repo_full_name="outside/new")

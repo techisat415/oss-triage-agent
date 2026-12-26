@@ -43,6 +43,7 @@ class Github:
         self.remaining = budget
         self.deadline = time.monotonic() + seconds
         self.errors = []
+        self.cursors = {}
         self.size_rejected = set()
         self.difficulty_rejected = set()
         self.hits = 0
@@ -300,13 +301,17 @@ def discover(api: Github, p: SearchPlan, round_no: int):
                 or any(ord(c) < 32 for c in q)
             ):
                 raise ValueError("Invalid issue search")
-            args = dict(q=q, after=None)
-            result = api.request("graphql", args, SEARCH, 60)["search"]
-            if round_no and q in p.queries[:3]:
-                if not result["pageInfo"]["hasNextPage"]:
-                    return []
-                args["after"] = result["pageInfo"]["endCursor"]
-                result = api.request("graphql", args, SEARCH, 60)["search"]
+            after = api.cursors.get(q)
+            if round_no and q in p.queries[:3] and not after:
+                return []
+            result = api.request("graphql", dict(q=q, after=after), SEARCH, 60)[
+                "search"
+            ]
+            page = result.get("pageInfo", {})
+            with lock:
+                api.cursors[q] = (
+                    page.get("endCursor") if page.get("hasNextPage") else None
+                )
             accepted = []
             with lock:
                 for n in result["nodes"]:
@@ -333,11 +338,12 @@ def discover(api: Github, p: SearchPlan, round_no: int):
             api.errors.append(type(e).__name__)
             return []
 
-    qs = (
-        p.queries[:3]
-        if not round_no
-        else repository_queries(api, p) + p.queries[3:6] + p.queries[:1]
-    )
+    if round_no == 2:
+        qs = [q for q in p.queries if api.cursors.get(q)][:3]
+    elif round_no:
+        qs = repository_queries(api, p) + p.queries[3:6] + p.queries[:1]
+    else:
+        qs = p.queries[:3]
     with ThreadPoolExecutor(3) as pool:
         return list(
             {n["id"]: n for batch in pool.map(fetch, qs) for n in batch}.values()

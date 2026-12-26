@@ -798,3 +798,112 @@ dd {
   min-height: 84px;
   line-height: 1.5;
 }
+/* Keep both panes inside the available height, including when filters wrap. */
+@media (min-width: 821px) {
+  .exploring .discovery {
+    flex: none;
+  }
+  .workspace {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .workspace > .list,
+  .workspace > article {
+    min-height: 0;
+    overscroll-behavior: contain;
+    scroll-padding: 18px;
+  }
+}
+#status button {
+  margin-top: 9px;
+}
+#issue h2,
+#planBody h2,
+#planBody h3 {
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#planBody {
+  gap: 12px;
+  line-height: 1.75;
+}
+#planBody h3 {
+  padding-top: 16px;
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 17px;
+}
+#planBody h4,
+.prose h5 {
+  margin: 0 0 5px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.analysis + .analysis {
+  margin-top: 4px;
+}
+.prose {
+  color: #ccc;
+  min-width: 0;
+}
+.prose > * + * {
+  margin-top: 8px;
+}
+.prose code {
+  background: var(--high);
+  color: var(--text);
+  padding: 1px 4px;
+}
+.prose pre {
+  margin: 8px 0;
+  white-space: pre;
+  overflow: auto;
+}
+.prose pre code {
+  padding: 0;
+  white-space: inherit;
+}
+.prose blockquote {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+#planBody a {
+  font: 12px/1.6 var(--mono);
+}
+.targets,
+.steps {
+  padding: 0;
+  list-style: none;
+}
+.targets > li,
+.steps > li {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.targets > li {
+  margin: 0;
+  font-size: 13px;
+}
+.targets .row {
+  margin-bottom: 5px;
+}
+.steps {
+  counter-reset: step;
+}
+.steps > li {
+  position: relative;
+  padding: 14px 14px 14px 52px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.steps > li:before {
+  counter-increment: step;
+  content: counter(step, decimal-leading-zero);
+  position: absolute;
+  left: 14px;
+  color: var(--active);
+  font: 13px/1.9 var(--mono);
+}
+#planBody details {
+  font-size: 13px;
+}

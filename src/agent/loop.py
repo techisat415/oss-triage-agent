@@ -100,6 +100,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
     diag = dict(
         rejections={}, rounds=0, channels=[], verification=[], plan=p.model_dump()
     )
+    excluded_ids = set(req.exclude_issue_ids)
     seen = set()
     live = set()
     cached = set()
@@ -133,6 +134,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
             req.max_age_days,
             limit=100,
             diagnostics=stats,
+            exclude_issue_ids=excluded_ids,
             difficulty=p.difficulty,
             adaptive=req.adaptive_weights,
             vector_version=identity(),
@@ -140,7 +142,17 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
         diag["channels"].append(stats)
         return rows
 
-    for round_no in range(2):
+    for round_no in range(3):
+        if round_no and (
+            api.remaining <= 0 or monotonic() >= api.deadline or len(seen) >= 18
+        ):
+            break
+        if (
+            round_no == 2
+            and not ranked
+            and not any(api.cursors.get(q) for q in p.queries)
+        ):
+            break
         diag["rounds"] = round_no
         current = dict(round=round_no + 1, rejections={}, sent=0, verified=0)
         round_rejected = set()
@@ -153,14 +165,15 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
         query = " ".join(base + (p.related if round_no else [])) or "bug help wanted"
         with ThreadPoolExecutor(2) as pool:
             future = pool.submit(discover, api, p, round_no)
-            rows = search(query)
+            if round_no < 2:
+                rows = search(query)
             cached.update(c["github_id"] for c in rows if c["github_id"] not in live)
             nodes = future.result()
         for key in api.size_rejected - before_size:
             reject("repository_size", key)
         for key in api.difficulty_rejected - before_diff:
             reject("difficulty", key)
-        new = [n for n in nodes if n["id"] not in live]
+        new = [n for n in nodes if n["id"] not in live and n["id"] not in excluded_ids]
         if new:
             fresh.update(n["id"] for n in new if n["id"] not in api.cached_ids)
             live.update(n["id"] for n in new)
@@ -187,7 +200,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
         candidates = []
         for c in rows:
             key = c["github_id"]
-            if key in seen:
+            if key in seen or key in excluded_ids:
                 reject("duplicate", key)
                 continue
             reason = rejection(c, p)
@@ -234,7 +247,8 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
 
         def budget(round_no=round_no):
             if round_no:
-                return min(9, 18 - diag["retrieval_rounds"][0]["sent"])
+                remaining = 18 - sum(r["sent"] for r in diag["retrieval_rounds"][:-1])
+                return remaining if round_no == 2 else min(9, remaining)
             return 12 if len(output) == req.top_k - 1 and req.top_k > 1 else 9
 
         with ThreadPoolExecutor(3) as pool:
@@ -242,6 +256,7 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
                 ranked
                 and checked < budget()
                 and len(output) < req.top_k
+                and monotonic() < api.deadline
                 and api.remaining > 0
             ):
                 batch = []
@@ -392,6 +407,18 @@ def recommend(req: ChatRequest, background=None) -> ChatResponse:
         search_cache_hits=api.hits,
         latency_ms=round((monotonic() - start) * 1000),
     )
+    if len(output) < req.top_k:
+        if api.errors:
+            reason = "GitHub discovery was incomplete."
+        elif api.remaining <= 0 or monotonic() >= api.deadline or len(seen) >= 18:
+            reason = "Search budget reached."
+        elif diag["rejections"].get("live_verification"):
+            reason = "Some candidates did not pass live checks."
+        elif diag["rejections"].get("diversity"):
+            reason = "Other matches reached the per-repository limit."
+        else:
+            reason = "No more relevant matches met the current filters."
+        diag["shortfall"] = reason
     notice = (
         "GitHub discovery incomplete. Cached candidates were also checked. "
         if api.errors

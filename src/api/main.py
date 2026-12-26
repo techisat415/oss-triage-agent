@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from typing import List, Optional
 
@@ -24,6 +25,8 @@ from src.ingestion.discovery import (
 from src.ingestion.profile_ingestor import ingest_github_profile
 from src.performance import Trace, tracing
 from src.retrieval.hybrid_search import get_embedder
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -215,10 +218,13 @@ def chat(
         return execute(
             lambda request: recommend(request, background_tasks), req, x_request_id
         )
-    except psycopg.Error:
+    except psycopg.Error as exc:
+        logger.exception("Issue retrieval database failure")
+
         raise HTTPException(
-            503, "Issue index unavailable. Check database connectivity and migrations."
-        )
+            status_code=503,
+            detail="Issue index unavailable. Check database connectivity and migrations."
+        ) from exc
 
 
 @app.post("/patch-plan")
