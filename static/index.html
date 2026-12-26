@@ -3,1470 +3,162 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>OSS Triage · Discover issues</title>
-    <style>
-      :root {
-        color-scheme: dark;
-        --bg: #101113;
-        --panel: #16171b;
-        --raised: #202126;
-        --line: #303137;
-        --text: #f1f1f4;
-        --muted: #aaacb8;
-        --accent: #b3a8ff;
-        --green: #75d8ad;
-      }
-      * {
-        box-sizing: border-box;
-      }
-      body {
-        margin: 0;
-        background: var(--bg);
-        color: var(--text);
-        font:
-          14px/1.55 -apple-system,
-          BlinkMacSystemFont,
-          "Segoe UI",
-          sans-serif;
-        overflow-wrap: anywhere;
-      }
-      h1,
-      h2,
-      h3,
-      p {
-        margin: 0;
-      }
-      h1 {
-        font-size: clamp(26px, 3vw, 34px);
-        letter-spacing: -0.045em;
-        line-height: 1.25;
-        font-weight: 650;
-      }
-      h2 {
-        font-size: 16px;
-        letter-spacing: -0.02em;
-      }
-      h3 {
-        font-size: 17px;
-        line-height: 1.4;
-      }
-      p,
-      small,
-      .muted,
-      summary {
-        color: var(--muted);
-      }
-      small,
-      .small {
-        font-size: 12px;
-      }
-      button,
-      input,
-      select,
-      textarea {
-        font: inherit;
-        color: inherit;
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: 8px;
-        padding: 9px 11px;
-        min-width: 0;
-      }
-      button,
-      summary,
-      select {
-        cursor: pointer;
-      }
-      button,
-      .btn,
-      .row,
-      header,
-      .brand {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-      }
-      button,
-      .btn {
-        font-size: 13px;
-        font-weight: 550;
-        justify-content: center;
-        transition: background 0.15s;
-      }
-      button:hover:not(:disabled),
-      .btn:hover,
-      summary:hover {
-        background: var(--raised);
-        color: white;
-      }
-      button:disabled,
-      select:disabled {
-        opacity: 0.55;
-        cursor: default;
-      }
-      :focus-visible {
-        outline: 2px solid var(--accent);
-        outline-offset: 3px;
-      }
-      a {
-        color: var(--accent);
-        text-decoration: none;
-      }
-      a:hover {
-        text-decoration: underline;
-      }
-      .primary {
-        background: #b2a5ff;
-        border-color: transparent;
-        color: #19152c;
-        padding-inline: 17px;
-      }
-      .primary:hover:not(:disabled) {
-        background: #c8bfff;
-        color: #19152c;
-      }
-      svg {
-        width: 17px;
-        height: 17px;
-        flex: none;
-        vertical-align: middle;
-      }
-      header {
-        height: 65px;
-        border-bottom: 1px solid var(--line);
-        justify-content: space-between;
-        padding: 0 26px;
-        background: #141518;
-      }
-      .brand {
-        font-size: 17px;
-        font-weight: 650;
-        letter-spacing: -0.04em;
-        gap: 11px;
-      }
-      .brand svg {
-        width: 28px;
-        height: 28px;
-        color: var(--accent);
-      }
-      .profile {
-        position: relative;
-      }
-      #account {
-        border: 0;
-        background: transparent;
-      }
-      #account img {
-        border-radius: 50%;
-      }
-      #menu {
-        position: absolute;
-        right: 0;
-        top: 48px;
-        padding: 18px;
-        width: min(310px, 92vw);
-        z-index: 3;
-        border: 1px solid var(--line);
-        background: var(--panel);
-        border-radius: 12px;
-        box-shadow: 0 12px 40px #0006;
-      }
-      #menu input {
-        width: 100%;
-        margin: 8px 0 12px;
-      }
-      #menu button {
-        width: 100%;
-      }
-      .layout {
-        display: grid;
-        grid-template-columns: 288px minmax(0, 1fr);
-        min-height: calc(100vh - 65px);
-      }
-      aside {
-        background: #141518;
-        border-right: 1px solid var(--line);
-        padding: 30px 23px;
-      }
-      aside h2 {
-        display: flex;
-        align-items: center;
-        gap: 9px;
-        font-size: 14px;
-      }
-      aside h2 svg {
-        color: var(--muted);
-      }
-      aside section + section {
-        border-top: 1px solid var(--line);
-        margin-top: 25px;
-        padding-top: 24px;
-      }
-      aside input,
-      select {
-        width: 100%;
-        background: var(--bg);
-        font-size: 13px;
-        margin-top: 6px;
-      }
-      label,
-      .caption {
-        display: block;
-        font-size: 12px;
-        color: var(--muted);
-        font-weight: 550;
-        margin-top: 17px;
-      }
-      #skills {
-        margin-top: 13px;
-        font-size: 13px;
-      }
-      #syncNote,
-      #job {
-        font-size: 12px;
-        margin-top: 9px;
-      }
-      .tags {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        margin-top: 7px;
-      }
-      .tag {
-        padding: 3px 8px;
-        background: var(--raised);
-        border: 1px solid #ffffff0c;
-        border-radius: 6px;
-        font-size: 12px;
-        color: #d5d6df;
-      }
-      .quiet {
-        color: var(--accent);
-        padding: 7px 0;
-        border: 0;
-        background: none;
-      }
-      #filtersToggle {
-        display: none;
-      }
-      main {
-        width: min(100%, 932px);
-        margin: 0 auto;
-        padding: clamp(38px, 7vh, 86px) 46px;
-        min-width: 0;
-      }
-      .intro {
-        margin: 8px 0 24px;
-        font-size: 15px;
-      }
-      .composer,
-      article,
-      .box {
-        border: 1px solid var(--line);
-        border-radius: 13px;
-        background: var(--panel);
-        padding: 20px;
-      }
-      .composer {
-        padding: 15px 16px;
-        border-color: #404149;
-      }
-      .composer:focus-within {
-        border-color: var(--accent);
-      }
-      textarea {
-        resize: vertical;
-        min-height: 55px;
-        width: 100%;
-        padding: 2px;
-        border: 0;
-        font-size: 16px;
-        background: none;
-      }
-      textarea:focus-visible {
-        outline: 0;
-      }
-      .between {
-        justify-content: space-between;
-      }
-      .wrap {
-        flex-wrap: wrap;
-      }
-      .composer .row {
-        flex-wrap: wrap;
-      }
-      .composer select {
-        width: auto;
-        margin: 0;
-        background: transparent;
-        border: 0;
-        color: var(--muted);
-        padding-left: 0;
-      }
-      #results {
-        display: grid;
-        gap: 14px;
-        grid-template-columns: minmax(0, 1fr);
-      }
-      #status {
-        margin: 24px 0 12px;
-      }
-      .examples {
-        margin-top: 12px;
-      }
-      .examples h2 {
-        font-size: 13px;
-        color: var(--muted);
-        margin-bottom: 12px;
-      }
-      .example {
-        width: 100%;
-        text-align: left;
-        background: none;
-        border: 0;
-        border-bottom: 1px solid var(--line);
-        border-radius: 0;
-        justify-content: start;
-        padding: 15px 10px;
-        gap: 14px;
-        font-size: 14px;
-        font-weight: 450;
-      }
-      .example svg:first-child {
-        color: var(--accent);
-        width: 32px;
-        height: 32px;
-        padding: 7px;
-        background: #a696ff12;
-        border-radius: 8px;
-      }
-      .example svg:last-child {
-        margin-left: auto;
-        color: var(--muted);
-      }
-      article h3 {
-        margin: 11px 0;
-      }
-      article p {
-        margin: 14px 0;
-        font-size: 13px;
-      }
-      article h3 a {
-        color: inherit;
-      }
-      article footer {
-        border-top: 1px solid var(--line);
-        padding-top: 13px;
-        margin-top: 16px;
-      }
-      .good {
-        color: var(--green);
-      }
-      .tech {
-        color: var(--accent);
-        background: #ad9fff10;
-      }
-      .error {
-        color: #ffada9;
-      }
-      details {
-        margin-top: 15px;
-      }
-      summary {
-        font-size: 13px;
-        padding: 7px 0;
-      }
-      pre,
-      code {
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        font:
-          12px/1.6 ui-monospace,
-          monospace;
-      }
-      pre {
-        padding: 14px;
-        border-radius: 8px;
-        background: #0e0e12;
-        max-height: 420px;
-        overflow: auto;
-      }
-      .spin {
-        display: inline-block;
-        border: 2px solid #ad9fff42;
-        border-top-color: var(--accent);
-        width: 16px;
-        height: 16px;
-        border-radius: 50%;
-        animation: spin 0.75s linear infinite;
-        vertical-align: middle;
-        margin-right: 6px;
-      }
-      @keyframes spin {
-        to {
-          transform: rotate(360deg);
-        }
-      }
-      @keyframes pulse {
-        to {
-          opacity: 0.48;
-        }
-      }
-      .skeleton {
-        height: 224px;
-        animation: pulse 1s alternate infinite;
-      }
-      .skeleton i {
-        display: block;
-        background: #2b2c33;
-        height: 13px;
-        border-radius: 5px;
-        margin: 8px 0 20px;
-      }
-      @media (prefers-reduced-motion: reduce) {
-        * {
-          animation: none !important;
-          transition: none !important;
-        }
-      }
-      [hidden] {
-        display: none !important;
-      }
-      @media (max-width: 900px) {
-        main {
-          padding: 36px 24px;
-        }
-        .layout {
-          grid-template-columns: 245px minmax(0, 1fr);
-        }
-        aside {
-          padding: 24px 16px;
-        }
-      }
-      @media (max-width: 720px) {
-        .layout {
-          display: block;
-        }
-        header {
-          height: 58px;
-          padding: 0 14px;
-        }
-        .brand {
-          font-size: 15px;
-        }
-        .profile {
-          max-width: 52%;
-        }
-        #account {
-          max-width: 100%;
-          padding: 5px;
-        }
-        #handle {
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        #filtersToggle {
-          display: flex;
-          width: 100%;
-          justify-content: space-between;
-          border-radius: 0;
-          border: 0;
-          border-bottom: 1px solid var(--line);
-          padding: 12px 18px;
-        }
-        aside {
-          border: 0;
-          border-bottom: 1px solid var(--line);
-        }
-        aside.closed {
-          display: none;
-        }
-        main {
-          padding: 28px 16px;
-        }
-        .composer,
-        article {
-          padding: 14px;
-        }
-        .primary {
-          padding: 10px 12px;
-        }
-        .composer .between {
-          gap: 5px;
-        }
-        button,
-        select {
-          min-height: 40px;
-        }
-        .example {
-          padding-inline: 2px;
-        }
-        .composer select {
-          font-size: 12px;
-        }
-        input,
-        aside input {
-          font-size: 16px;
-        }
-      }
-      body:has(dialog[open]) {
-        overflow: hidden;
-      }
-      dialog {
-        margin: 0 0 0 auto;
-        padding: 0;
-        width: min(650px, 100%);
-        height: 100dvh;
-        max-height: 100dvh;
-        max-width: 100%;
-        border: 0;
-        border-left: 1px solid var(--line);
-        background: var(--panel);
-        color: var(--text);
-      }
-      dialog::backdrop {
-        background: #05060aad;
-      }
-      dialog header {
-        position: sticky;
-        top: 0;
-        z-index: 2;
-        padding-inline: 22px;
-      }
-      #planBody {
-        padding: 24px;
-        display: flex;
-        flex-direction: column;
-        align-items: stretch;
-        gap: 15px;
-      }
-      #planBody h2 {
-        font-size: 22px;
-        line-height: 1.35;
-      }
-      #planBody h3 {
-        font-size: 15px;
-        margin-top: 8px;
-      }
-      #planBody li + li {
-        margin-top: 10px;
-      }
-      #planBody ul,
-      #planBody ol {
-        margin: 0;
-        padding-left: 21px;
-      }
-      #planBody li::marker {
-        color: var(--accent);
-      }
-      #planBody .box {
-        background: var(--bg);
-        padding: 14px;
-        color: var(--text);
-      }
-      #planBody details {
-        border-top: 1px solid var(--line);
-        padding-top: 10px;
-        margin: 0;
-      }
-      #planBody summary {
-        margin-bottom: 6px;
-      }
-      #planBody .loading {
-        display: grid;
-        justify-items: center;
-        gap: 18px;
-        padding: 18vh 0;
-        color: var(--muted);
-      }
-      .loading .spin {
-        width: 36px;
-        height: 36px;
-      }
-    </style>
+    <title>OSS/TRIAGE · Issue discovery</title>
+    <link rel="stylesheet" href="/assets/triage.css" />
+    <script defer src="/assets/triage.js"></script>
   </head>
   <body>
-    <header>
-      <div class="brand"><span data-icon="logo"></span>OSS Triage</div>
-      <div class="profile">
+    <header class="bar between">
+      <button class="brand" id="home" aria-label="OSS Triage home">
+        <span data-icon="logo"></span>OSS<span>/</span>TRIAGE
+      </button>
+      <div class="row">
         <button
-          id="account"
-          aria-label="GitHub profile menu"
-          aria-expanded="false"
-          aria-controls="menu"
-        >
-          <span data-icon="user"></span><span id="handle">GitHub profile</span
-          ><span data-icon="down"></span>
-        </button>
-        <form id="menu" hidden>
-          <label style="margin: 0" for="username">GitHub username</label
-          ><input
-            id="username"
-            required
-            maxlength="39"
-            pattern="[a-zA-Z0-9\-]+"
-            placeholder="octocat"
-            autocomplete="off"
-          /><button class="primary" id="sync">Sync profile</button>
-          <p id="syncNote" role="status"></p>
-        </form>
+          hidden
+          id="indicator"
+          class="plain"
+          data-open="indexDialog"
+        ></button>
+        <div class="account">
+          <button id="account" aria-expanded="false" aria-controls="menu">
+            <span data-icon="user"></span><span id="handle">GitHub profile</span
+            ><span data-icon="down"></span>
+          </button>
+          <div id="menu" hidden>
+            <button data-open="profileDialog">View developer profile</button
+            ><button id="resync">Sync GitHub profile</button>
+            <button id="change">Change GitHub username</button
+            ><button data-open="indexDialog">Index repository</button>
+          </div>
+        </div>
       </div>
     </header>
-    <div class="layout">
-      <button id="filtersToggle" aria-expanded="false" aria-controls="filters">
-        Profile & filters <span data-icon="down"></span>
-      </button>
-      <aside id="filters" class="closed">
-        <section>
-          <h2><span data-icon="user"></span>Developer profile</h2>
-          <div id="skills">
-            <p>Sync GitHub to match issues with your projects and skills.</p>
-          </div>
-          <button class="quiet" id="connect">
-            <span data-icon="refresh"></span>Sync GitHub profile
-          </button>
-        </section>
-        <section>
-          <h2><span data-icon="filters"></span>Search filters</h2>
-          <label
-            >Repository size<select id="size">
-              <option value="any">All sizes</option>
-              <option value="small">Small · under 1.5k stars</option>
-              <option value="medium">Medium · 1.5k–15k</option>
-              <option value="large">Large · over 15k</option>
-            </select></label
-          >
-          <label
-            >Issue difficulty<select id="difficulty">
-              <option value="any">Any difficulty</option>
-              <option value="beginner">Beginner</option>
-              <option value="advanced">Advanced</option>
-            </select></label
-          >
-          <label
-            >Target repository · optional<input
-              id="repo"
-              placeholder="owner/repository"
+    <main>
+      <section class="discovery">
+        <div class="hero">
+          <div class="eyebrow">OPEN SOURCE <span>/</span> DISCOVERY</div>
+          <h1>Find your next contribution<span>.</span></h1>
+          <p>Real issues. Relevant skills. Actionable contributions.</p>
+        </div>
+        <form id="search">
+          <div class="composer">
+            <span data-icon="search"></span>
+            <input
+              id="query"
+              type="text"
+              aria-label="Search issues"
+              maxlength="2000"
+              placeholder="Search issues by technology, domain or task…"
               autocomplete="off"
-          /></label>
-          <small id="override" hidden>Target repository overrides size.</small>
-          <button class="quiet" id="index">
-            <span data-icon="database"></span>Index repository
-          </button>
-          <p role="status" id="job"></p>
-        </section>
-      </aside>
-      <main>
-        <h1>Find your next contribution</h1>
-        <p class="intro">
-          Discover open GitHub issues that fit your skills, checked live for
-          availability.
-        </p>
-        <form class="composer" id="search">
-          <textarea
-            rows="2"
-            id="query"
-            maxlength="2000"
-            aria-label="Search issues"
-            placeholder="Describe a technology, problem or area of interest…"
-          ></textarea>
-          <div class="row between">
-            <select id="count" aria-label="Recommendation count">
-              <option value="5">5 issues</option>
-              <option value="3">3 issues</option>
-              <option value="1">1 issue</option>
-            </select>
-            <div class="row">
-              <button type="button" hidden id="cancel">Stop</button
-              ><button class="primary" id="find">
-                <span data-icon="search"></span>Find issues
-              </button>
-            </div>
+            />
+            <button type="button" hidden id="cancel">Stop</button>
+            <button id="find" class="primary">
+              Find issues <span data-icon="forward"></span>
+            </button>
+          </div>
+          <div class="filters">
+            <label
+              >Repo size<select id="size">
+                <option value="any">Any</option>
+                <option value="small">Small</option>
+                <option value="medium">Medium</option>
+                <option value="large">Large</option>
+              </select></label
+            >
+            <label
+              >Difficulty<select id="difficulty">
+                <option value="any">Any</option>
+                <option value="beginner">Beginner</option>
+                <option value="advanced">Advanced</option>
+              </select></label
+            >
+            <label
+              >Results<select id="count">
+                <option value="5">5</option>
+                <option value="3">3</option>
+                <option value="1">1</option>
+              </select></label
+            >
+            <button
+              type="button"
+              id="advanced"
+              aria-expanded="false"
+              aria-controls="target"
+              class="plain"
+            >
+              <span data-icon="filters"></span>Advanced filters
+            </button>
+          </div>
+          <div hidden id="target">
+            <label
+              >Target repository
+              <input
+                id="repo"
+                placeholder="owner/repository"
+                autocomplete="off" /></label
+            ><small id="override" hidden>Overrides repository size</small>
           </div>
         </form>
-        <div id="status" role="status"></div>
-        <div id="results"></div>
-        <div id="examples" class="examples"><h2>Try a search</h2></div>
-        <div id="debug"></div>
-      </main>
-    </div>
-    <dialog id="drawer" aria-labelledby="planTitle">
-      <header>
-        <h2 id="planTitle">Patch plan</h2>
-        <button id="close" aria-label="Close patch plan">Close ×</button>
+        <div id="examples"><div class="eyebrow">TRY A SEARCH</div></div>
+        <div class="secondary row wrap">
+          <button class="plain" data-open="profileDialog">
+            [ Developer profile ]</button
+          ><button class="plain" data-open="indexDialog">
+            [ Index repository ]
+          </button>
+        </div>
+      </section>
+      <div class="workspace" hidden id="workspace">
+        <section class="list">
+          <div id="status" role="status"></div>
+          <div id="results"></div>
+          <div id="debug"></div>
+        </section>
+        <article id="detail" hidden>
+          <button id="back" class="plain">← Back to results</button>
+          <div id="issue"></div>
+          <div id="planBody"></div>
+        </article>
+      </div>
+    </main>
+    <dialog id="profileDialog" aria-labelledby="profileTitle">
+      <header class="between">
+        <h2 id="profileTitle">Developer profile</h2>
+        <button data-close>Close ×</button>
       </header>
-      <div id="planBody"></div>
+      <div class="content">
+        <form id="profileForm" class="row wrap">
+          <input
+            id="username"
+            pattern="[a-zA-Z0-9\-]+"
+            maxlength="39"
+            required
+            aria-label="GitHub username"
+            placeholder="GitHub username"
+          /><button class="primary" id="sync">Sync profile</button>
+        </form>
+        <p role="status" id="syncNote">
+          Profile not synchronized. Enter a public GitHub username.
+        </p>
+        <div id="skills"></div>
+      </div>
     </dialog>
-    <script>
-      const $ = (id) => document.getElementById(id);
-      const paths = {
-        logo: "M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5",
-        user: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2",
-        down: "m6 9 6 6 6-6",
-        search: "M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M16 16l6 6",
-        filters: "M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
-        database:
-          "M3 6a9 4 0 1 1 18 0 9 4 0 1 1-18 0v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0",
-        refresh: "M21 3v6h-6M3 21v-6h6M4 9a9 9 0 0 1 16-2M20 15a9 9 0 0 1-16 2",
-        code: "m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18",
-        arrow: "M5 19 19 5M5 5h14v14",
-        layers: "M4 4h16v6H4zM4 14h16v6H4zM7 7h1m-1 10h1",
-        check: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6",
-      };
-      function icon(key) {
-        const ns = "http://www.w3.org/2000/svg",
-          svg = document.createElementNS(ns, "svg"),
-          p = document.createElementNS(ns, "path");
-        for (const [k, v] of Object.entries({
-          viewBox: "0 0 24 24",
-          fill: "none",
-          stroke: "currentColor",
-          "stroke-width": 1.7,
-          "stroke-linejoin": "round",
-          "stroke-linecap": "round",
-          "aria-hidden": true,
-        }))
-          svg.setAttribute(k, v);
-        p.setAttribute("d", paths[key]);
-        svg.append(p);
-        return svg;
-      }
-      document
-        .querySelectorAll("[data-icon]")
-        .forEach((e) => e.replaceWith(icon(e.dataset.icon)));
-      function el(tag, cls = "", ...children) {
-        const node = document.createElement(tag);
-        node.className = cls;
-        node.append(...children);
-        return node;
-      }
-      function button(label, action, cls = "") {
-        const b = el("button", cls, label);
-        b.type = "button";
-        b.onclick = action;
-        return b;
-      }
-      function link(label, url) {
-        const a = el("a", "", label);
-        if (/^https:\/\/github\.com\//i.test(url)) {
-          a.href = url;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-        }
-        return a;
-      }
-      function disclosure(title, ...children) {
-        return el("details", "", el("summary", "", title), ...children);
-      }
-      function raw(title, data) {
-        return disclosure(title, el("pre", "", JSON.stringify(data, null, 2)));
-      }
-      function tags(values, cls = "") {
-        return el(
-          "div",
-          "tags",
-          ...values.map((x) => el("span", "tag " + cls, x)),
-        );
-      }
-      function wait(node, message) {
-        node.replaceChildren(el("span", "spin"), message);
-      }
-      async function request(path, data, signal, timeout = 120000) {
-        const controller = new AbortController(),
-          cancel = () => controller.abort(),
-          timer = setTimeout(cancel, timeout);
-        signal?.addEventListener("abort", cancel);
-        try {
-          const res = await fetch(path, {
-            signal: controller.signal,
-            ...(data
-              ? {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(data),
-                }
-              : {}),
-          });
-          const value = await res.json().catch(() => null);
-          if (!res.ok || !value)
-            throw Error(
-              typeof value?.detail === "string"
-                ? value.detail
-                : "Request failed. Check the input and try again.",
-            );
-          return value;
-        } catch (e) {
-          if (controller.signal.aborted)
-            throw Error(
-              signal?.aborted
-                ? "Stopped waiting."
-                : "Request timed out. Try again.",
-            );
-          throw e;
-        } finally {
-          clearTimeout(timer);
-          signal?.removeEventListener("abort", cancel);
-        }
-      }
-      function toggle(id, control, open) {
-        $(id).hidden = !open;
-        $(control).setAttribute("aria-expanded", open);
-      }
-      function menu(open) {
-        toggle("menu", "account", open);
-        if (open) $("username").focus();
-      }
-      $("account").onclick = () => menu($("menu").hidden);
-      $("connect").onclick = () => menu(true);
-      document.addEventListener("click", (e) => {
-        if (!e.target.closest(".profile,#connect")) menu(false);
-      });
-      document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && !$("menu").hidden) {
-          menu(false);
-          $("account").focus();
-        }
-      });
-      $("filtersToggle").onclick = () => {
-        $("filtersToggle").setAttribute(
-          "aria-expanded",
-          !$("filters").classList.toggle("closed"),
-        );
-      };
-      function grouped(profile) {
-        const groups = {
-            languages: [],
-            frameworks: [],
-            technologies: [],
-            domains: [],
-          },
-          seen = new Set();
-        function add(key, s) {
-          if (typeof s !== "string" || !s.trim() || seen.has(s.toLowerCase()))
-            return;
-          seen.add(s.toLowerCase());
-          groups[key].push(s);
-        }
-        for (const data of [profile.skill_groups, profile.groups]) {
-          for (const key of Object.keys(groups))
-            for (const s of data?.[key] || []) add(key, s);
-        }
-        for (const s of [
-          ...(profile.inferred_skills || []),
-          ...(profile.skills || []),
-          ...[...(profile.projects || []), ...(profile.clusters || [])].flatMap(
-            (p) => p.technologies || [],
-          ),
-        ]) {
-          const key =
-            /^(javascript|typescript|python|go|c\+\+|c#|c|java|kotlin|dart|swift|rust|ruby|php|scala|shell|html|css)$/i.test(
-              s,
-            )
-              ? "languages"
-              : /^(react|vue|next\.js|angular|django|express|fastapi|flask|spring|flutter|svelte)$/i.test(
-                    s,
-                  )
-                ? "frameworks"
-                : "technologies";
-          add(key, s);
-        }
-        return groups;
-      }
-      let profile = null;
-      function showProfile(full = false) {
-        const area = $("skills");
-        area.replaceChildren();
-        for (const [name, items] of Object.entries({
-          ...grouped(profile),
-          "Starred interests": profile.interests || [],
-        })) {
-          if (!items.length || (!full && name === "Starred interests"))
-            continue;
-          area.append(
-            el("div", "caption", name[0].toUpperCase() + name.slice(1)),
-            tags(full ? items : items.slice(0, 4)),
-          );
-        }
-        if (!area.childElementCount)
-          area.append(
-            el("p", "", "No public skills found. Search by topic below."),
-          );
-        area.append(
-          button(
-            full ? "Show less" : "Full profile",
-            () => showProfile(!full),
-            "quiet",
-          ),
-        );
-        if (full && profile.bio) area.append(el("p", "small", profile.bio));
-      }
-      $("menu").onsubmit = async (e) => {
-        e.preventDefault();
-        if ($("sync").disabled) return;
-        $("sync").disabled = $("username").disabled = true;
-        wait($("syncNote"), "Syncing developer profile…");
-        wait($("connect"), "Syncing…");
-        try {
-          profile = await request("/profile/github", {
-            github_username: $("username").value.trim(),
-          });
-          $("handle").textContent = profile.username;
-          $("account").setAttribute(
-            "aria-label",
-            profile.username + " · GitHub profile menu",
-          );
-          const avatar = el("img");
-          avatar.width = avatar.height = 24;
-          avatar.alt = "";
-          avatar.referrerPolicy = "no-referrer";
-          avatar.onerror = () => avatar.replaceWith(icon("user"));
-          avatar.src =
-            "https://github.com/" +
-            encodeURIComponent(profile.username) +
-            ".png?size=48";
-          $("account").firstElementChild.replaceWith(avatar);
-          showProfile();
-          $("syncNote").textContent = "Profile synced.";
-          $("connect").textContent = "Sync again";
-          if (profile.embedding_error || profile.warnings?.length)
-            $("syncNote").textContent +=
-              " Some profile data is unavailable. Retry sync.";
-          else {
-            menu(false);
-            $("account").focus();
-          }
-        } catch (err) {
-          $("syncNote").textContent = err.message;
-          $("connect").textContent = "Retry sync";
-        } finally {
-          $("sync").disabled = $("username").disabled = false;
-        }
-      };
-      let job;
-      const validRepo = (r) => /^[\w-]+\/[\w.-]+$/.test(r);
-      function updateIndexAction() {
-        if ($("index").disabled) return;
-        const repo = $("repo").value.trim();
-        const current = job?.repo === repo ? job : null;
-        $("index").replaceChildren(
-          icon("database"),
-          sessionStorage.getItem("index:" + repo)
-            ? "Check status"
-            : current?.status === "failed"
-              ? "Retry indexing"
-              : current?.has_more
-                ? "Continue indexing"
-                : "Index repository",
-        );
-        $("job").hidden = !!job && !current;
-      }
-      $("repo").oninput = () => {
-        $("size").disabled = !!$("repo").value.trim();
-        $("override").hidden = !$("size").disabled;
-        updateIndexAction();
-      };
-      $("index").onclick = async () => {
-        const repo = $("repo").value.trim(),
-          b = $("index"),
-          note = $("job"),
-          key = "index:" + repo;
-        note.hidden = false;
-        if (!validRepo(repo)) {
-          note.textContent = "Use owner/repository.";
-          return;
-        }
-        if (b.disabled) return;
-        b.disabled = true;
-        wait(note, "Checking index…");
-        b.textContent = "Indexing…";
-        try {
-          const [owner, name] = repo.split("/"),
-            id = sessionStorage.getItem(key);
-          job = id
-            ? await request("/repos/jobs/" + id)
-            : await request(
-                job?.repo === repo && job.status === "failed"
-                  ? "/repos/jobs/" + job.job_id + "/retry"
-                  : "/repos/sync",
-                { owner, name, max_pages: 2 },
-              );
-          sessionStorage.setItem(key, job.job_id);
-          const end = Date.now() + 300000;
-          while (!["completed", "failed"].includes(job.status)) {
-            wait(
-              note,
-              repo + " · " + job.status + " · " + job.processed + " processed",
-            );
-            if (Date.now() > end)
-              throw Error("Polling paused. Check status to resume.");
-            await new Promise((done) => setTimeout(done, 1500));
-            job = await request("/repos/jobs/" + job.job_id);
-          }
-          sessionStorage.removeItem(key);
-          note.textContent =
-            repo +
-            " · " +
-            job.status +
-            " · " +
-            job.processed +
-            " processed. " +
-            (job.error || "") +
-            (job.has_more ? " More pages available." : "");
-        } catch (err) {
-          if (err.message.includes("expired")) sessionStorage.removeItem(key);
-          note.textContent = err.message;
-        } finally {
-          b.disabled = false;
-          updateIndexAction();
-          if (repo === $("repo").value.trim()) note.hidden = false;
-        }
-      };
-      for (const [name, text] of [
-        ["code", "Beginner issues in React"],
-        ["database", "PostgreSQL query performance"],
-        ["layers", "Python asyncio bugs"],
-      ]) {
-        const b = button(
-          text,
-          () => {
-            $("query").value = text;
-            $("query").focus();
-          },
-          "example",
-        );
-        b.prepend(icon(name));
-        b.append(icon("arrow"));
-        $("examples").append(b);
-      }
-      function card(item) {
-        const article = el("article"),
-          repo = item.repo_full_name + " #" + item.issue_number;
-        const head = el(
-          "div",
-          "row between wrap muted small",
-          repo,
-          el(
-            "span",
-            "",
-            item.stars != null
-              ? "☆ " + item.stars.toLocaleString() + " stars"
-              : "",
-          ),
-        );
-        const skills = item.matched_skills || [],
-          terms = item.matched_terms || [];
-        const why = skills.length
-          ? "Matches your experience with " +
-            skills.slice(0, 4).join(", ") +
-            "."
-          : terms.length
-            ? "Mentions " +
-              terms.join(", ") +
-              " in the issue or repository metadata."
-            : item.channels.skill
-              ? "Related to your project profile."
-              : "Related to your search topic.";
-        const action = button("Generate patch plan", () =>
-          openPlan(item, action),
-        );
-        const verified = item.verification.status === "verified_actionable";
-        article.append(
-          head,
-          el("h3", "", link(item.title, item.issue_url)),
-          tags([
-            item.estimated_difficulty === "unknown"
-              ? "Difficulty unknown"
-              : item.estimated_difficulty,
-            ...item.labels,
-          ]),
-          tags(item.technologies || [], "tech"),
-          el("p", "", why),
-          el(
-            "footer",
-            "row between wrap",
-            el(
-              "span",
-              verified ? "row good small" : "muted",
-              verified ? icon("check") : "",
-              verified ? "Live verified" : "Not verified",
-            ),
-            el("div", "row wrap", link("GitHub ↗", item.issue_url), action),
-          ),
-        );
-        return article;
-      }
-      let active;
-      $("cancel").onclick = () => active?.abort();
-      $("query").onkeydown = (e) => {
-        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-          e.preventDefault();
-          $("search").requestSubmit();
-        }
-      };
-      $("search").onsubmit = async (e) => {
-        e.preventDefault();
-        if (active) return;
-        const repo = $("repo").value.trim(),
-          status = $("status"),
-          results = $("results"),
-          count = Number($("count").value);
-        if (repo && !validRepo(repo)) {
-          status.textContent = "Enter a target in owner/repository format.";
-          return;
-        }
-        active = new AbortController();
-        $("find").disabled = true;
-        $("cancel").hidden = false;
-        $("examples").hidden = true;
-        $("debug").replaceChildren();
-        wait(status, "Finding relevant issues…");
-        results.replaceChildren(
-          ...Array.from({ length: count }, () =>
-            el(
-              "div",
-              "box skeleton",
-              ...[32, 78, 50, 90, 38].map((n) => {
-                const i = el("i");
-                i.style.width = n + "%";
-                return i;
-              }),
-            ),
-          ),
-        );
-        try {
-          const data = await request(
-            "/chat",
-            {
-              username: profile?.username || "default_dev",
-              message: $("query").value.trim() || "Recommend issues",
-              repo_full_name: repo || null,
-              repo_size: repo ? "any" : $("size").value,
-              difficulty: $("difficulty").value,
-              top_k: count,
-            },
-            active.signal,
-          );
-          const list = data.recommendations,
-            diag = data.diagnostics;
-          results.replaceChildren(...list.map(card));
-          status.textContent = list.length
-            ? list.length +
-              " verified " +
-              (list.length === 1 ? "issue" : "issues")
-            : "No verified matches";
-          if (!list.length) {
-            const incomplete =
-              repo &&
-              job?.repo === repo &&
-              (job.has_more || ["running", "queued"].includes(job.status));
-            results.append(
-              el(
-                "div",
-                "box",
-                el("p", "", data.reply),
-                incomplete
-                  ? el(
-                      "p",
-                      "",
-                      "Indexing is incomplete. Continue indexing or retry when the job finishes.",
-                    )
-                  : "",
-                button(
-                  "Retry search",
-                  () => $("search").requestSubmit(),
-                  "quiet",
-                ),
-              ),
-            );
-          } else {
-            if (diag.api_errors?.length)
-              status.append(
-                el(
-                  "p",
-                  "small",
-                  "Partial GitHub search. All shown issues were verified.",
-                ),
-              );
-            if (diag.degraded)
-              status.append(
-                el(
-                  "p",
-                  "small",
-                  diag.degraded === "bm25_only"
-                    ? "Dense search unavailable. Using BM25 only."
-                    : "Some results rely on keyword matches.",
-                ),
-              );
-          }
-          $("debug").append(
-            raw("Developer diagnostics", {
-              ...diag,
-              ranking: list.map(
-                ({ github_id, channels, dimensions, final_score }) => ({
-                  github_id,
-                  channels,
-                  dimensions,
-                  final_score,
-                }),
-              ),
-            }),
-          );
-        } catch (err) {
-          results.replaceChildren(
-            button("Retry search", () => $("search").requestSubmit()),
-          );
-          status.replaceChildren(el("span", "error", err.message));
-        } finally {
-          active = null;
-          $("find").disabled = false;
-          $("cancel").hidden = true;
-        }
-      };
-      const drawer = $("drawer"),
-        panel = $("planBody");
-      $("close").onclick = () => drawer.close();
-      drawer.onclick = (e) => {
-        if (
-          e.target === drawer &&
-          e.clientX < drawer.getBoundingClientRect().left
-        )
-          drawer.close();
-      };
-      function copy(label, text) {
-        const b = button(label, async () => {
-          try {
-            await navigator.clipboard.writeText(text);
-            b.textContent = "Copied";
-          } catch {
-            b.textContent = "Copy unavailable";
-            const area = el("textarea");
-            area.value = text;
-            area.readOnly = true;
-            area.setAttribute("aria-label", "Select and copy");
-            b.after(area);
-            area.select();
-            area.onblur = () => area.remove();
-          }
-          setTimeout(() => (b.textContent = label), 1800);
-        });
-        return b;
-      }
-      function present(item, data, action) {
-        const plan = data.patch_plan || {},
-          status = data.status,
-          verification = data.verification || {};
-        const ready =
-          {
-            grounded: "Grounded",
-            partially_grounded: "Partially grounded",
-            needs_clarification: "Needs clarification",
-            insufficient_evidence: "Insufficient evidence",
-            abstained: "Plan withheld",
-          }[status] || "Unavailable";
-        const verified = verification.status === "verified_actionable";
-        const availability = verified
-          ? "Live verified"
-          : verification.status === "blocked"
-            ? "Blocked"
-            : "Unverified";
-        const issue = item.repo_full_name + " #" + item.issue_number;
-        const md = [
-          "# " + item.title,
-          "[" + issue + "](" + item.issue_url + ")",
-          availability + " · " + ready,
-        ];
-        panel.replaceChildren(
-          link(issue, item.issue_url),
-          el("h2", "", item.title),
-          el(
-            "div",
-            "row wrap",
-            el("span", verified ? "good" : "muted", availability),
-            el("span", "tag tech", ready),
-          ),
-        );
-        function section(label, items, numbered = false) {
-          const rows = items?.filter(Boolean);
-          if (!rows?.length) return;
-          const list = el(numbered ? "ol" : "ul");
-          md.push("## " + label);
-          rows.forEach((line, i) => {
-            list.append(el("li", "", line));
-            md.push((numbered ? i + 1 + ". " : "- ") + line);
-          });
-          panel.append(el("h3", "", label), list);
-        }
-        if (data.reason) {
-          panel.append(el("p", "box", data.reason));
-          md.push(data.reason);
-        }
-        section("Open questions", plan.unresolved_questions);
-        section("Availability concerns", [
-          ...(verification.blockers || []),
-          ...(verification.uncertainty || []),
-        ]);
-        if (plan.issue_summary) {
-          panel.append(el("p", "", plan.issue_summary));
-          md.push(plan.issue_summary);
-        }
-        if (["grounded", "partially_grounded"].includes(status)) {
-          section("Technical analysis", [
-            plan.observed?.text,
-            plan.expected && "Expected — " + plan.expected,
-            plan.hypothesis?.text && "Hypothesis — " + plan.hypothesis.text,
-          ]);
-          section(
-            "Target files",
-            plan.target_files?.map(
-              (t) =>
-                t.action +
-                " " +
-                t.file_path +
-                (t.symbol ? " · " + t.symbol : "") +
-                " — " +
-                t.expected_change +
-                " " +
-                t.reason,
-            ),
-          );
-          section(
-            "Implementation steps",
-            plan.implementation_steps?.map((s) => s.text),
-            true,
-          );
-          section("Regression tests", plan.regression_tests);
-          section("Edge cases", plan.edge_cases);
-          section("Risks", plan.risks);
-        }
-        if (data.test_commands?.length) {
-          panel.append(el("h3", "", "Testing commands"));
-          md.push("## Testing commands (not run)");
-          for (const c of data.test_commands) {
-            const where = "Working directory · " + (c.working_directory || ".");
-            panel.append(
-              el(
-                "div",
-                "box",
-                el("p", "small", where),
-                el(
-                  "div",
-                  "row between wrap",
-                  el("code", "", c.command),
-                  copy("Copy", c.command),
-                ),
-                el("small", "", c.status + " · Not executed by the agent"),
-              ),
-            );
-            md.push(
-              where + " — " + c.status,
-              "\x60\x60\x60sh\n" + c.command + "\n\x60\x60\x60",
-            );
-          }
-        }
-        section("Limitations", [
-          ...(data.limitations || []),
-          data.partial_tree ? "Repository tree was incomplete." : "",
-        ]);
-        const refs = disclosure(
-          "Source evidence · " + (data.evidence || []).length,
-        );
-        if (data.evidence?.length) md.push("## Source evidence");
-        for (const e of data.evidence || []) {
-          const title =
-            e.id +
-            " · " +
-            e.path +
-            ":" +
-            e.start +
-            "–" +
-            e.end +
-            (e.symbol ? " · " + e.symbol : "");
-          const usedBy = [
-            ...(plan.implementation_steps || []).flatMap((s, i) =>
-              s.evidence.includes(e.id) ? ["Step " + (i + 1)] : [],
-            ),
-            ...(plan.target_files || [])
-              .filter((t) => t.evidence.includes(e.id))
-              .map((t) => t.file_path),
-          ];
-          const pinned =
-            "https://github.com/" +
-            item.repo_full_name +
-            "/blob/" +
-            encodeURIComponent(e.sha) +
-            "/" +
-            e.path.split("/").map(encodeURIComponent).join("/") +
-            "#L" +
-            e.start +
-            "-L" +
-            e.end;
-          refs.append(
-            link(title, pinned),
-            el("p", "small", e.sha.slice(0, 10) + " · " + usedBy.join(", ")),
-            el("pre", "", e.snippet),
-          );
-          md.push("- [" + title + "](" + pinned + ") " + usedBy.join(", "));
-        }
-        if (status !== "grounded")
-          panel.append(
-            button("Retry analysis", () => openPlan(item, action, true)),
-          );
-        panel.append(
-          el(
-            "div",
-            "row wrap",
-            copy("Copy as Markdown", md.join("\n\n")),
-            copy("Copy JSON", JSON.stringify(data, null, 2)),
-          ),
-        );
-        if (data.evidence?.length) panel.append(refs);
-        panel.append(
-          raw("Performance & diagnostics", data.performance || {}),
-          raw("Raw JSON", data),
-        );
-      }
-      let showing;
-      const plans = new WeakMap();
-      async function openPlan(item, b, retry = false) {
-        showing = item;
-        if (!drawer.open) drawer.showModal();
-        drawer.scrollTop = 0;
-        if (retry) plans.delete(item);
-        if (!plans.has(item)) {
-          const work = request(
-            "/patch-plan",
-            {
-              repo_full_name: item.repo_full_name,
-              issue_number: item.issue_number,
-            },
-            null,
-            180000,
-          );
-          plans.set(item, work);
-        }
-        const loading = el("div", "loading");
-        loading.setAttribute("role", "status");
-        wait(loading, "Preparing patch plan…");
-        panel.replaceChildren(loading);
-        b.textContent = "Preparing…";
-        b.disabled = true;
-        try {
-          const data = await plans.get(item);
-          b.textContent = "View patch plan";
-          if (showing === item) present(item, data, b);
-        } catch (err) {
-          plans.delete(item);
-          b.textContent = "Retry patch plan";
-          if (showing === item)
-            panel.replaceChildren(
-              el("p", "error", err.message),
-              button("Retry", () => openPlan(item, b)),
-            );
-        } finally {
-          b.disabled = false;
-        }
-      }
-    </script>
+    <dialog id="indexDialog" aria-labelledby="indexTitle">
+      <header class="between">
+        <h2 id="indexTitle">Index repository</h2>
+        <button data-close>Close ×</button>
+      </header>
+      <div class="content">
+        <div class="row wrap">
+          <input
+            id="indexRepo"
+            aria-label="Repository to index"
+            placeholder="owner/repository"
+          /><button id="index" class="primary">Index repository</button>
+        </div>
+        <p id="job" role="status"></p>
+        <div id="progress"></div>
+      </div>
+    </dialog>
   </body>
 </html>

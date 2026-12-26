@@ -8,6 +8,7 @@ import psycopg
 import redis
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from src.agent.loop import recommend
@@ -37,6 +38,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Live GitHub Issue & Open-Source Triage Agent", lifespan=lifespan)
+app.mount("/assets", StaticFiles(directory="static/assets"), name="assets")
 
 
 class RepoSyncRequest(BaseModel):
