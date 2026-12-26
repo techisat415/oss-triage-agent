@@ -90,3 +90,25 @@ class Verify(unittest.TestCase):
             api.request.side_effect=[dict(repository=r),dict(files=dict(contributing=None))]
             self.assertEqual(verify(api,s)[0].status,"verified_actionable" if val=="OPEN" else "blocked")
             self.assertEqual(verify(api,s)[0].status,"unverified")
+
+class Code(unittest.TestCase):
+    def test_languages(self):
+        from src.retrieval.code import parse
+        for ext,body in dict(py="def restore(): pass",js="function restore(){}",ts="function restore():void{}",go="func restore() {}",java="class A {void restore(){}}",c="void restore(){}",cpp="void restore(){}",rs="fn restore(){}").items():
+            chunks=parse("o/r","a"*40,"a."+ext,"\n"*500+body)
+            self.assertTrue(any(c.symbol=="restore" and c.start==501 for c in chunks),ext)
+
+    def test_lazy(self):
+        import base64
+        from unittest.mock import Mock
+        from src.retrieval.code import retrieve
+        api=Mock()
+        paths=[f"x{i}.py" for i in range(500)]+["src/cache.py","tests/test_cache.py","pytest.ini"]
+        def call(path,*a,**kw):
+            if "trees" in path:return dict(truncated=False,tree=[dict(path=p,sha=p,type="blob") for p in paths])
+            return dict(content=base64.b64encode(b"def restore(): pass"))
+        api.request.side_effect=call
+        with patch("src.retrieval.code.semantic",return_value=[]):
+            evidence,*_=retrieve(api,"o/r","a"*40,"src/cache.py restore")
+        self.assertTrue({"src/cache.py","tests/test_cache.py"}<={e.path for e in evidence})
+        self.assertLess(api.request.call_count,16)

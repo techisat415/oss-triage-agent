@@ -24,3 +24,5 @@ The original chat loop trusts model tool ordering, searches only stored issues a
 4. Seven tests passed. JSONB preserves legacy vectors and caches unchanged project evidence. Manifest extraction starts with package.json.
 
 5. Eight tests passed. Unknown API results or ambiguous claims prevent verification. Discussion volume is no longer a penalty.
+
+6. Ten tests passed after adding the missing Python grammar. Parsed deep symbols in eight languages and bounded reads on a 503-file fixture. GraphQL documents parse syntactically.

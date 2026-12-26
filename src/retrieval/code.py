@@ -1,0 +1,161 @@
+"""Lazy, revision-scoped repository retrieval. No checkout or command execution."""
+from __future__ import annotations
+import base64,importlib,math,re
+from collections import Counter
+from functools import lru_cache
+from pathlib import PurePosixPath
+from urllib.parse import quote
+from typing import Optional
+from pydantic import BaseModel
+import numpy as np
+from tree_sitter import Language,Parser
+from src.retrieval.hybrid_search import tokens,get_embedder,embed_query,fuse
+from src.ingestion.sync_worker import VERSION
+
+LANG=dict(py="python",js="javascript",jsx="javascript",ts="typescript",tsx="tsx",go="go",java="java",
+ c="c",cpp="cpp",cc="cpp",h="cpp",hpp="cpp",rs="rust")
+CONFIG={"package.json","pytest.ini","pyproject.toml","Cargo.toml","go.mod","Makefile","CONTRIBUTING.md"}
+KINDS=set("function_definition function_declaration class_definition class_declaration method_definition method_declaration interface_declaration struct_specifier class_specifier struct_item function_item type_spec trait_item".split())
+
+class Evidence(BaseModel):
+    id:str=""
+    repo:str
+    sha:str
+    path:str
+    language:str
+    symbol:Optional[str]=None
+    kind:str
+    parent:Optional[str]=None
+    start:int
+    end:int
+    snippet:str
+    methods:list[str]=[]
+    relevance:float=0
+    url:str=""
+
+def test_file(path):
+    return bool(re.search(r"(^|[/. _-])(__)?tests?(__)?([/._-]|$)|spec\.|Test\.",path,re.I))
+
+def words(text):
+    return set(tokens(text)+re.findall(r"[a-z0-9]{3,}",re.sub("([a-z])([A-Z])",r"\1 \2",text).lower()))-set("the and for with this that from when not have error".split())
+
+@lru_cache(96)
+def parse(repo,sha,path,source,version="parser-1"):
+    lines=source.splitlines()
+    lang=LANG.get(path.split(".")[-1],"text")
+    result=[]
+    def add(a,b,kind,symbol=None,parent=None):
+        for i in range(a,b+1,90):
+            end=min(i+89,b)
+            text="\n".join(lines[i-1:end])
+            if text.strip() and len(text)<=9000:
+                result.append(Evidence(repo=repo,sha=sha,path=path,language=lang,symbol=symbol,
+                   kind=kind,start=i,end=end,snippet=text,parent=parent,
+                   url=f"https://github.com/{repo}/blob/{sha}/{quote(path)}#L{i}-L{end}"))
+    if lang!="text":
+        module=importlib.import_module("tree_sitter_"+("typescript" if lang=="tsx" else lang))
+        fn="language_"+lang if lang in ("typescript","tsx") else "language"
+        root=Parser(Language(getattr(module,fn)())).parse(source.encode()).root_node
+        queue=[(root,None)]
+        while queue:
+            n,parent=queue.pop()
+            if n.type in KINDS or (n.type=="variable_declarator" and any(x.type=="arrow_function" for x in n.children)):
+                name=n.child_by_field_name("name")
+                if name is None:
+                    name=n.child_by_field_name("declarator")
+                    while name and name.child_by_field_name("declarator"): name=name.child_by_field_name("declarator")
+                if name:
+                    sym=name.text.decode()
+                    add(n.start_point.row+1,n.end_point.row+1,n.type,sym,parent)
+                    parent=sym
+            if "import" in n.type and n.type.endswith(("statement","declaration")):
+                add(n.start_point.row+1,n.end_point.row+1,"import")
+            queue.extend((c,parent) for c in reversed(n.named_children))
+    if not result or all(c.kind=="import" for c in result) or (lang!="text" and root.has_error):
+        add(1,len(lines),"text")
+    return result
+
+def bm25(chunks,query):
+    docs=[Counter(tokens((c.symbol or "")+" "+c.snippet)) for c in chunks]
+    df=Counter(t for d in docs for t in d)
+    avg=sum(map(lambda d:sum(d.values()),docs))/len(docs) or 1
+    return [sum(math.log(1+(len(docs)-df[t]+.5)/(df[t]+.5))*d[t]*2.2/
+      (d[t]+1.2*(.25+.75*sum(d.values())/avg)) for t in query.intersection(d)) for d in docs]
+
+vectors={}
+def semantic(chunks,query):
+    keys=[(c.repo,c.sha,c.path,c.start,c.end,"parser-1",VERSION) for c in chunks]
+    missing=[i for i,k in enumerate(keys) if k not in vectors]
+    if missing:
+        batch=get_embedder().encode([chunks[i].path+" "+chunks[i].snippet[:4000] for i in missing])
+        if len(vectors)>1024:vectors.clear()
+        vectors.update((keys[i],v) for i,v in zip(missing,batch))
+    return np.array([vectors[k] for k in keys])@embed_query(query[:3000])
+
+def retrieve(api,repo,sha,query):
+    root="repos/"+repo
+    tree=api.request(root+"/git/trees/"+sha,{"recursive":"1"},ttl=600)
+    signals=words(query)
+    def score(p):
+        return (100 if p in query else 40 if PurePosixPath(p).name in query else 0)+len(words(p)&signals)
+    entries=list(tree["tree"])
+    if tree["truncated"]:
+        pending=[""]
+        for _ in range(6):
+            if not pending:break
+            prefix=max(pending,key=score)
+            pending.remove(prefix)
+            item=next((x for x in entries if x["path"]==prefix),None)
+            for x in api.request(root+"/git/trees/"+(item["sha"] if item else sha),ttl=600)["tree"]:
+                path=(prefix+"/" if prefix else "")+x["path"]
+                entries.append(dict(x,path=path))
+                if x["type"]=="tree":pending.append(path)
+    paths={x["path"] for x in entries}
+    files={x["path"]:x for x in entries if x["type"]=="blob" and x.get("size",0)<=250000 and
+      not re.search(r"(^|/)(vendor|dist|build|node_modules|target|generated)/|\.min\.|lock\.json|\.lock$",x["path"]) and
+      (x["path"].endswith(tuple("."+s for s in [*LANG,"rb","kt","swift","yaml","toml","sh","php","cs"])) or
+       PurePosixPath(x["path"]).name in CONFIG or x["path"] in query)}
+    ordered=sorted(files,key=lambda p:(-score(p),len(p),p))
+    tests=[p for p in ordered if test_file(p)]
+    configs=[p for p in ordered if PurePosixPath(p).name in CONFIG or ".github/workflows/" in p]
+    sources={}
+    chunks=[]
+    def load(selected):
+        for p in dict.fromkeys(selected):
+            if p in sources:continue
+            try:
+                blob=api.request(root+"/git/blobs/"+files[p]["sha"],ttl=600)
+                text=base64.b64decode(blob["content"]).decode()
+                if "\x00" in text:continue
+                sources[p]=text
+                chunks.extend(parse(repo,sha,p,text))
+            except (UnicodeError,KeyError,ValueError,TimeoutError): continue
+    load(ordered[:5]+tests[:2]+configs[:3])
+    def priority(c):return score(c.path)+20*int(bool(c.symbol and c.symbol.lower() in signals))+len(words(c.snippet)&signals)
+    refs=set()
+    for c in sorted(chunks,key=priority,reverse=True)[:4]:
+        refs.update(words(c.snippet))
+        refs.update(words(" ".join(x for x in sources[c.path].splitlines() if "import" in x)))
+    related=sorted((p for p in ordered if p not in sources and words(PurePosixPath(p).stem)&refs),
+                   key=lambda p:-len(words(p)&refs))
+    load(related[:3])
+    chunks=sorted(chunks,key=priority,reverse=True)[:64]
+    if not chunks:raise ValueError("No readable source")
+    def order(values,cutoff=0):
+        return sorted([(i,v) for i,v in enumerate(values) if v>cutoff],key=lambda x:-x[1])
+    channels=dict(path=order([score(c.path) for c in chunks]),symbol=order([int((c.symbol or "").lower() in signals) for c in chunks]),
+         bm25=order(bm25(chunks,signals)),reference=order([len(words(c.path)&refs) for c in chunks]))
+    try:channels["semantic"]=order(semantic(chunks,query),.4)
+    except Exception:api.errors.append("semantic unavailable")
+    ranked=fuse(channels,{"symbol":4,"path":2})
+    selected=[]
+    budget=24000
+    for group_index,group in enumerate([lambda c:True,lambda c:test_file(c.path),lambda c:c.path in configs,lambda c:True]):
+        for i,s in ranked:
+            c=chunks[i]
+            if not group(c) or len(c.snippet)>budget or any(x.path==c.path and x.start==c.start and x.end==c.end for x in selected):continue
+            if len(selected)>=12:break
+            selected.append(c.model_copy(update=dict(id=f"E{len(selected)+1}",methods=list(s["channels"]),relevance=s["rrf_score"])))
+            budget-=len(c.snippet)
+            if group_index<3:break
+    return selected,sources,paths,tree["truncated"]
